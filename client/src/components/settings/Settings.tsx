@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   LogOut,
 } from "lucide-react";
+import "./settings.css";
 
 type SettingsTab = "profile" | "workspace" | "notifications";
 
@@ -59,10 +60,9 @@ interface NotificationPrefs {
 }
 
 const inputClass =
-  "w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-white transition-all placeholder:text-gray-500";
+  "settings-input";
 
-const cardClass =
-  "bg-zinc-900/50 border border-zinc-800 rounded-2xl p-6 shadow-xl backdrop-blur-sm";
+const cardClass = "settings-card";
 
 const getInitials = (name: string) =>
   name
@@ -85,30 +85,25 @@ const Toggle = ({
   description: string;
   icon: React.ElementType;
 }) => (
-  <div className="flex items-center justify-between py-4 border-b border-zinc-800/50 last:border-0">
-    <div className="flex items-start gap-3">
-      <div className="p-2 rounded-lg bg-zinc-800/50 text-zinc-400">
+  <div className="settings-toggle-row">
+    <div className="settings-toggle-content">
+      <div className="settings-toggle-icon">
         <Icon size={16} />
       </div>
-      <div>
-        <p className="text-sm font-medium text-zinc-200">{label}</p>
-        <p className="text-xs text-zinc-500 mt-0.5">{description}</p>
+      <div className="settings-toggle-copy">
+        <p>{label}</p>
+        <span>{description}</span>
       </div>
     </div>
     <button
       type="button"
       role="switch"
       aria-checked={enabled}
+      aria-label={label}
       onClick={() => onChange(!enabled)}
-      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-zinc-900 ${
-        enabled ? "bg-indigo-600" : "bg-zinc-700"
-      }`}
+      className={`settings-switch${enabled ? " is-enabled" : ""}`}
     >
-      <span
-        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-          enabled ? "translate-x-5" : "translate-x-0"
-        }`}
-      />
+      <span />
     </button>
   </div>
 );
@@ -436,72 +431,84 @@ const Settings = () => {
     }
   };
 
-  const tabs: { id: SettingsTab; label: string; icon: React.ElementType }[] = [
-    { id: "profile", label: "Profile", icon: User },
+  const tabs: { id: SettingsTab; label: string; description: string; icon: React.ElementType }[] = [
+    { id: "profile", label: "Profile", description: "Account and security", icon: User },
     ...(adminWorkspaces.length > 0
-      ? [{ id: "workspace" as SettingsTab, label: "Workspace", icon: Building2 }]
+      ? [{ id: "workspace" as SettingsTab, label: "Workspace", description: "Members and access", icon: Building2 }]
       : []),
-    { id: "notifications", label: "Notifications", icon: Bell },
+    { id: "notifications", label: "Notifications", description: "Your alert preferences", icon: Bell },
   ];
 
   if (loading) {
     return (
-      <div className="min-h-full flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-zinc-400">
-          <Loader2 className="h-8 w-8 animate-spin text-indigo-500" />
-          <p className="animate-pulse font-medium">Loading settings...</p>
+      <div className="settings-loading">
+        <div>
+          <Loader2 className="settings-spinner" />
+          <p>Loading your settings…</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-full text-zinc-50 font-sans selection:bg-indigo-500/30">
-      <div className="max-w-4xl mx-auto space-y-6">
+    <div className="settings-page">
         {message && (
           <div
-            className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-lg text-sm font-medium shadow-xl border ${
-              message.type === "success"
-                ? "bg-green-500/10 text-green-400 border-green-500/20"
-                : "bg-red-500/10 text-red-400 border-red-500/20"
-            }`}
+            className={`settings-toast${message.type === "error" ? " is-error" : ""}`}
+            role={message.type === "error" ? "alert" : "status"}
+            aria-live="polite"
           >
             {message.text}
           </div>
         )}
 
-        <div className="border-b border-zinc-800 pb-6">
-          <h1 className="text-3xl font-bold tracking-tight text-white">Settings</h1>
-          <p className="text-zinc-400 text-sm mt-1">
-            Manage your account, workspace, and notification preferences.
-          </p>
-        </div>
+        <header className="settings-header">
+          <div>
+            <p className="settings-eyebrow">Preferences</p>
+            <h1>Settings</h1>
+            <p>Manage your account, workspace access, and notifications.</p>
+          </div>
+          {user && (
+            <div className="settings-user-summary">
+              <span>{user.avatar ? <img src={user.avatar} alt="" /> : getInitials(user.name)}</span>
+              <div>
+                <strong>{user.name}</strong>
+                <small>{user.email}</small>
+              </div>
+            </div>
+          )}
+        </header>
 
-        <div className="flex gap-2 border-b border-zinc-800 pb-0">
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors border-b-2 -mb-px ${
-                activeTab === id
-                  ? "text-white border-indigo-500 bg-zinc-900/50"
-                  : "text-zinc-400 border-transparent hover:text-zinc-200"
-              }`}
-            >
-              <Icon size={16} />
-              {label}
-            </button>
-          ))}
-        </div>
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="Settings sections">
+            <p className="settings-nav-heading">Manage</p>
+            {tabs.map(({ id, label, description, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={activeTab === id ? "page" : undefined}
+                onClick={() => setActiveTab(id)}
+                className={`settings-nav-item${activeTab === id ? " is-active" : ""}`}
+              >
+                <span className="settings-nav-icon"><Icon size={16} /></span>
+                <span className="settings-nav-copy">
+                  <strong>{label}</strong>
+                  <small>{description}</small>
+                </span>
+              </button>
+            ))}
+          </nav>
 
+          <main className="settings-content">
         {activeTab === "profile" && (
-          <div className="space-y-6">
+          <div className="settings-section-stack">
+            <div className="settings-card-grid settings-identity-grid">
             <div className={cardClass}>
-              <h2 className="text-lg font-semibold mb-4 flex items-center gap-2 text-zinc-200">
+              <h2 className="settings-card-title">
                 <Image className="h-5 w-5 text-zinc-500" />
                 Profile Picture
               </h2>
-              <div className="flex flex-col items-start gap-3">
+              <div className="settings-avatar-control">
                 <div className="relative group cursor-pointer">
                   <div
                     className={`w-20 h-20 rounded-full border-2 border-dashed flex items-center justify-center overflow-hidden bg-[#2C2C2E] transition-all duration-300 border-zinc-700 group-hover:border-indigo-500/50`}
@@ -511,7 +518,7 @@ const Settings = () => {
                     ) : avatarUrl ? (
                       <img src={avatarUrl} alt="Profile" className="w-full h-full object-cover" />
                     ) : (
-                      <div className="w-full h-full bg-linear-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-bold text-white text-lg">
+                      <div className="settings-avatar-placeholder">
                         {user ? getInitials(user.name) : "?"}
                       </div>
                     )}
@@ -520,6 +527,7 @@ const Settings = () => {
                     type="file"
                     accept="image/*"
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+                    aria-label="Upload a new profile picture"
                     onChange={handleFileChange}
                     disabled={isUploadingImage}
                   />
@@ -527,16 +535,18 @@ const Settings = () => {
                 <p className="text-sm text-zinc-400">
                   {isUploadingImage ? "Uploading..." : "Click to upload a new profile picture"}
                 </p>
-              </div>
+            </div>
             </div>
 
             <div className={cardClass}>
-              <h2 className="text-lg font-semibold mb-4 flex items-center gap-2 text-zinc-200">
+              <h2 className="settings-card-title">
                 <User className="h-5 w-5 text-zinc-500" />
                 Update Name
               </h2>
-              <form onSubmit={handleUpdateName} className="space-y-3">
+              <form onSubmit={handleUpdateName} className="settings-form">
+                <label className="settings-field-label" htmlFor="settings-profile-name">Your name</label>
                 <input
+                  id="settings-profile-name"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -547,20 +557,24 @@ const Settings = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
+                  className="settings-button settings-button-primary"
                 >
                   Save Name
                 </button>
               </form>
             </div>
+            </div>
 
+            <div className="settings-card-grid settings-account-grid">
             <div className={cardClass}>
-              <h2 className="text-lg font-semibold mb-4 flex items-center gap-2 text-zinc-200">
+              <h2 className="settings-card-title">
                 <Mail className="h-5 w-5 text-zinc-500" />
                 Change Email
               </h2>
-              <form onSubmit={handleUpdateEmail} className="space-y-3">
+              <form onSubmit={handleUpdateEmail} className="settings-form">
+                <label className="settings-field-label" htmlFor="settings-new-email">New email address</label>
                 <input
+                  id="settings-new-email"
                   type="email"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
@@ -568,7 +582,9 @@ const Settings = () => {
                   placeholder="New email address"
                   required
                 />
+                <label className="settings-field-label" htmlFor="settings-email-password">Current password</label>
                 <input
+                  id="settings-email-password"
                   type="password"
                   value={emailPassword}
                   onChange={(e) => setEmailPassword(e.target.value)}
@@ -579,7 +595,7 @@ const Settings = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
+                  className="settings-button settings-button-primary"
                 >
                   Update Email
                 </button>
@@ -587,12 +603,14 @@ const Settings = () => {
             </div>
          { (!user?.googleId) &&
             (<div className={cardClass}>
-              <h2 className="text-lg font-semibold mb-4 flex items-center gap-2 text-zinc-200">
+              <h2 className="settings-card-title">
                 <Lock className="h-5 w-5 text-zinc-500" />
                 Change Password
               </h2>
-              <form onSubmit={handleUpdatePassword} className="space-y-3">
+              <form onSubmit={handleUpdatePassword} className="settings-form">
+                <label className="settings-field-label" htmlFor="settings-current-password">Current password</label>
                 <input
+                  id="settings-current-password"
                   type="password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
@@ -600,7 +618,9 @@ const Settings = () => {
                   placeholder="Current password"
                   required
                 />
+                <label className="settings-field-label" htmlFor="settings-new-password">New password</label>
                 <input
+                  id="settings-new-password"
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
@@ -609,7 +629,9 @@ const Settings = () => {
                   required
                   minLength={6}
                 />
+                <label className="settings-field-label" htmlFor="settings-confirm-password">Confirm new password</label>
                 <input
+                  id="settings-confirm-password"
                   type="password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
@@ -620,48 +642,47 @@ const Settings = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
+                  className="settings-button settings-button-primary"
                 >
                   Update Password
                 </button>
               </form>
             </div>
              )}
-            <div className={`${cardClass} border-red-500/20`}>
-              <h2 className="text-lg font-semibold mb-2 flex items-center gap-2 text-red-400">
+            </div>
+            <div className="settings-card settings-card-danger">
+              <h2 className="settings-card-title">
                 <AlertTriangle className="h-5 w-5" />
                 Delete Account
               </h2>
-              <p className="text-sm text-zinc-500 mb-4">
+              <p className="settings-card-description">
                 Permanently delete your account and all associated data. This cannot be undone.
               </p>
-              <form onSubmit={handleDeleteAccount} className="space-y-3">
+              <form onSubmit={handleDeleteAccount} className="settings-form">
+                <label className="settings-field-label" htmlFor="settings-delete-password">Password</label>
                 <input
+                  id="settings-delete-password"
                   type="password"
                   value={deletePassword}
                   onChange={(e) => setDeletePassword(e.target.value)}
-                  className={`${inputClass} focus:border-red-500 focus:ring-red-500`}
+                  className="settings-input settings-input-danger"
                   placeholder="Enter your password to confirm"
                   required
                 />
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50"
+                  className="settings-button settings-button-danger"
                 >
                   Delete Account
                 </button>
               </form>
             </div> 
-            <div className="border rounded-lg border-zinc-800 bg-zinc-900 p-4">
+            <div className="settings-logout-card">
       <button
+        type="button"
         onClick={handleClick}
-        className={`relative overflow-hidden flex items-center gap-2 py-2 px-4 rounded-lg
-          transition-all duration-300 active:scale-95
-          ${armed
-            ? "bg-red-700 text-white pr-5"
-            : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white"}
-        `}
+        className={`settings-button${armed ? " settings-button-danger" : " settings-button-secondary"}`}
       >
         {armed ? (
           <>
@@ -680,12 +701,13 @@ const Settings = () => {
         )}
 
         {activeTab === "workspace" && adminWorkspaces.length > 0 && (
-          <div className="space-y-6">
-            <div className={cardClass}>
-              <label className="block text-xs font-medium text-zinc-500 uppercase tracking-wider mb-2">
+          <div className="settings-section-stack">
+            <div className={`${cardClass} settings-workspace-picker`}>
+              <label className="settings-field-label" htmlFor="settings-workspace-picker">
                 Select Workspace
               </label>
               <select
+                id="settings-workspace-picker"
                 value={selectedWorkspaceId}
                 onChange={(e) => setSelectedWorkspaceId(e.target.value)}
                 className={inputClass}
@@ -696,19 +718,21 @@ const Settings = () => {
                   </option>
                 ))}
               </select>
+              <p className="settings-field-hint">Only workspaces you administer are available here.</p>
             </div>
 
             {workspace && (
               <>
                 <div className={cardClass}>
-                  <h2 className="text-lg font-semibold mb-4 flex items-center gap-2 text-zinc-200">
+                  <h2 className="settings-card-title">
                     <Building2 className="h-5 w-5 text-zinc-500" />
                     Workspace Details
                   </h2>
 
-                  <div className="mb-6">
-                    <label className="block text-sm font-medium text-gray-300 mb-3">Workspace Icon</label>
-                    <div className="flex flex-col items-start gap-3">
+                  <div className="settings-workspace-details-grid">
+                    <div>
+                    <label className="settings-field-label">Workspace icon</label>
+                    <div className="settings-avatar-control">
                       <div className="relative group cursor-pointer">
                         <div
                           className={`w-20 h-20 rounded-xl border-2 border-dashed flex items-center justify-center overflow-hidden bg-[#2C2C2E] transition-all duration-300 border-zinc-700 group-hover:border-indigo-500/50`}
@@ -718,7 +742,7 @@ const Settings = () => {
                           ) : wsAvatar ? (
                             <img src={wsAvatar} alt="Workspace icon" className="w-full h-full object-cover" />
                           ) : (
-                            <div className="w-full h-full bg-linear-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-bold text-white text-lg">
+                            <div className="settings-avatar-placeholder settings-avatar-workspace">
                               {getInitials(wsName)}
                             </div>
                           )}
@@ -727,6 +751,7 @@ const Settings = () => {
                           type="file"
                           accept="image/*"
                           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+                          aria-label="Upload a new workspace icon"
                           onChange={handleWsFileChange}
                           disabled={isUploadingWsImage}
                         />
@@ -735,12 +760,13 @@ const Settings = () => {
                         {isUploadingWsImage ? "Uploading..." : "Click to upload a new workspace icon"}
                       </p>
                     </div>
-                  </div>
+                    </div>
 
-                  <form onSubmit={handleUpdateWorkspaceName} className="space-y-3">
+                  <form onSubmit={handleUpdateWorkspaceName} className="settings-form">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Workspace Name</label>
+                      <label className="settings-field-label" htmlFor="settings-workspace-name">Workspace name</label>
                       <input
+                        id="settings-workspace-name"
                         type="text"
                         value={wsName}
                         onChange={(e) => setWsName(e.target.value)}
@@ -751,19 +777,21 @@ const Settings = () => {
                     <button
                       type="submit"
                       disabled={saving}
-                      className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
+                      className="settings-button settings-button-primary"
                     >
                       Save Name
                     </button>
                   </form>
+                  </div>
                 </div>
 
                 <div className={cardClass}>
-                  <h2 className="text-lg font-semibold mb-4 flex items-center gap-2 text-zinc-200">
+                  <h2 className="settings-card-title">
                     <Users className="h-5 w-5 text-zinc-500" />
                     Members ({workspace.members.filter(Boolean).length})
                   </h2>
-                  <ul className="divide-y divide-zinc-800/50">
+                  <p className="settings-card-description">Manage roles and access for people in this workspace.</p>
+                  <ul className="settings-member-list">
                     {workspace.members.map((member) => {
                       if (!member?.user) return null;
                       const isAdmin = member.role === "admin";
@@ -776,18 +804,18 @@ const Settings = () => {
                       return (
                         <li
                           key={member.user._id}
-                          className="py-4 flex items-center justify-between gap-4"
+                          className="settings-member-row"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="h-10 w-10 rounded-full bg-zinc-800 flex items-center justify-center font-medium text-zinc-300 border border-zinc-700/50 shrink-0">
+                            <div className="settings-member-avatar">
                               {getInitials(member.user.name)}
                             </div>
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-zinc-200 truncate flex items-center gap-1.5">
+                              <p className="settings-member-name">
                                 {member.user.name}
                                 {isOwner && <Crown className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
                               </p>
-                              <p className="text-xs text-zinc-500 truncate">{member.user.email}</p>
+                              <p className="settings-member-email">{member.user.email}</p>
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -796,15 +824,18 @@ const Settings = () => {
                                 <select
                                   value={member.role}
                                   onChange={(e) => handleChangeRole(member.user._id, e.target.value)}
-                                  className="px-2 py-1 text-xs bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg text-zinc-300 outline-none focus:border-indigo-500"
+                                  className="settings-input settings-role-select"
+                                  aria-label={`Role for ${member.user.name}`}
                                 >
                                   <option value="admin">Admin</option>
                                   <option value="member">Member</option>
                                 </select>
                                 <button
+                                  type="button"
                                   onClick={() => handleRemoveMember(member.user._id)}
-                                  className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                                  className="settings-remove-button"
                                   title="Remove member"
+                                  aria-label={`Remove ${member.user.name} from workspace`}
                                 >
                                   <Trash2 size={14} />
                                 </button>
@@ -812,11 +843,7 @@ const Settings = () => {
                             )}
                             {(isOwner || isSelf) && (
                               <div
-                                className={`px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 border ${
-                                  isAdmin
-                                    ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
-                                    : "bg-zinc-800/50 text-zinc-400 border-zinc-700/50"
-                                }`}
+                                className={`settings-role-badge${isAdmin ? " is-admin" : ""}`}
                               >
                                 {isAdmin ? <Shield className="h-3 w-3" /> : <UserIcon className="h-3 w-3" />}
                                 <span className="capitalize">{member.role}</span>
@@ -829,26 +856,28 @@ const Settings = () => {
                   </ul>
                 </div>
 
-                <div className={`${cardClass} border-red-500/20`}>
-                  <h2 className="text-lg font-semibold mb-2 flex items-center gap-2 text-red-400">
+                <div className="settings-card settings-card-danger">
+                  <h2 className="settings-card-title">
                     <Trash2 className="h-5 w-5" />
                     Delete Workspace
                   </h2>
-                  <p className="text-sm text-zinc-500 mb-4">
+                  <p className="settings-card-description">
                     Permanently delete this workspace and all its projects. Type the workspace name to confirm.
                   </p>
-                  <form onSubmit={handleDeleteWorkspace} className="space-y-3">
+                  <form onSubmit={handleDeleteWorkspace} className="settings-form">
+                    <label className="settings-field-label" htmlFor="settings-delete-workspace">Workspace name</label>
                     <input
+                      id="settings-delete-workspace"
                       type="text"
                       value={deleteWsConfirm}
                       onChange={(e) => setDeleteWsConfirm(e.target.value)}
-                      className={`${inputClass} focus:border-red-500 focus:ring-red-500`}
+                      className="settings-input settings-input-danger"
                       placeholder={workspace.name}
                     />
                     <button
                       type="submit"
                       disabled={saving || deleteWsConfirm !== workspace.name}
-                      className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="settings-button settings-button-danger"
                     >
                       Delete Workspace
                     </button>
@@ -861,11 +890,11 @@ const Settings = () => {
 
         {activeTab === "notifications" && (
           <div className={cardClass}>
-            <h2 className="text-lg font-semibold mb-2 flex items-center gap-2 text-zinc-200">
+            <h2 className="settings-card-title">
               <Bell className="h-5 w-5 text-zinc-500" />
               Notification Preferences
             </h2>
-            <p className="text-sm text-zinc-500 mb-4">
+            <p className="settings-card-description">
               Choose which notifications you want to receive.
             </p>
             <Toggle
@@ -891,7 +920,8 @@ const Settings = () => {
             /> */}
           </div>
         )}
-      </div>
+          </main>
+        </div>
     </div>
   );
 };
