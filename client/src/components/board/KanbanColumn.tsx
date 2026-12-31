@@ -17,6 +17,7 @@ interface KanbanColumnProps {
   searchTerm?: string;
   priorityFilter?: string;
   assigneeFilter?: string;
+  currentMembers: { _id: string; name: string; role?: string }[];
   newCardAdded?: any | null;
   // Lifted from board
   cards?: any[];
@@ -33,6 +34,7 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
   searchTerm = '',
   priorityFilter = 'all',
   assigneeFilter = 'all',
+  currentMembers,
   cards: boardCards,
   onCardsLoaded,
 }) => {
@@ -66,24 +68,6 @@ export const KanbanColumn: React.FC<KanbanColumnProps> = ({
 
   // ── Droppable for empty column (SortableContext handles cards when present) ──
   const { isOver, setNodeRef: setDroppableNodeRef } = useDroppable({ id });
-
-  // ── Members from localStorage ──
-  let currentMembers: any[] = [];
-  try {
-    const workspacesData = JSON.parse(localStorage.getItem('workspaces') || '[]');
-    if (Array.isArray(workspacesData)) {
-      const currentWorkspace = workspacesData.find(
-        (ws: any) => ws?.projects?.some((p: any) => p?._id === projectId)
-      );
-      if (currentWorkspace && Array.isArray(currentWorkspace.members)) {
-        currentMembers = currentWorkspace.members
-          .map((m: any) => (m?.user ? { ...m.user, role: m.role } : null))
-          .filter(Boolean);
-      }
-    }
-  } catch (e) {
-    console.error('Error parsing workspaces from local storage', e);
-  }
 
   const cardInfoHandler = (cardId: string) => {
     const card = cards.find((c) => c._id === cardId);

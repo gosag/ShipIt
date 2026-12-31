@@ -5,11 +5,28 @@ import { api } from '../../axios';
 interface CardModalProps {
   card: any; 
   columnId: string;
-  currentMembers: any[];
+  currentMembers: { _id: string; name: string; role?: string }[];
   onClose: () => void;
   onUpdate: (updatedCard: any) => void;
   onDelete: (cardId: string) => void;
 }
+
+interface CardEditForm {
+  title: string;
+  description: string;
+  dueDate: string;
+  priority: string;
+  labels: string;
+  assignees: string[];
+}
+
+const getAssigneeId = (value: unknown): string => {
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object' && '_id' in value) {
+    return String(value._id);
+  }
+  return '';
+};
 
 export const CardModal: React.FC<CardModalProps> = ({
   card,
@@ -20,7 +37,14 @@ export const CardModal: React.FC<CardModalProps> = ({
   onDelete
 }) => {
   const [isEditing, setIsEditing] = useState(false);
-  const [editForm, setEditForm] = useState<any>({});
+  const [editForm, setEditForm] = useState<CardEditForm>({
+    title: '',
+    description: '',
+    dueDate: '',
+    priority: 'medium',
+    labels: '',
+    assignees: []
+  });
   const [actionLoading, setActionLoading] = useState(false);
 //disable edit button for non-creators and non-admins, but allow them to view the card details
   const currentUserInfo = JSON.parse(localStorage.getItem('userData') || '{}');
@@ -36,7 +60,9 @@ export const CardModal: React.FC<CardModalProps> = ({
       dueDate: card.dueDate ? card.dueDate.split('T')[0] : '',
       priority: card.priority || 'medium',
       labels: card.labels && Array.isArray(card.labels) ? card.labels.join(', ') : (card.labels || ''),
-      assignees: card.assignees || []
+      assignees: Array.isArray(card.assignees)
+        ? card.assignees.map(getAssigneeId).filter(Boolean)
+        : []
     });
     setIsEditing(true);
   };
@@ -154,11 +180,17 @@ export const CardModal: React.FC<CardModalProps> = ({
                         <input 
                           type="checkbox"
                           value={member._id}
-                          checked={(editForm.assignees || []).includes(member._id)}
+                          checked={editForm.assignees.some((id) => getAssigneeId(id) === member._id)}
                           onChange={(e) => {
-                            const currentAssignees = editForm.assignees || [];
-                            if (e.target.checked) setEditForm({ ...editForm, assignees: [...currentAssignees, member._id] });
-                            else setEditForm({ ...editForm, assignees: currentAssignees.filter((id: string) => id !== member._id) });
+                            setEditForm((previous) => {
+                              const currentAssignees = previous.assignees.map(getAssigneeId).filter(Boolean);
+                              return {
+                                ...previous,
+                                assignees: e.target.checked
+                                  ? currentAssignees.includes(member._id) ? currentAssignees : [...currentAssignees, member._id]
+                                  : currentAssignees.filter((id: string) => id !== member._id)
+                              };
+                            });
                           }}
                           className="w-4 h-4 rounded border-[#3C3C3E] bg-[#2C2C2E] text-indigo-500 focus:ring-indigo-500 focus:ring-offset-0"
                         />

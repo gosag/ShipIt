@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { useOutletContext, useParams } from 'react-router-dom';
 import { KanbanColumn } from './KanbanColumn';
 import { Filter, Search, Loader, X, MessageSquare, Loader2 } from 'lucide-react';
 import { api } from '../../axios';
@@ -22,6 +22,22 @@ import { ScrollText } from 'lucide-react';
 interface ColumnType {
   _id: string;
   title: string;
+}
+
+interface WorkspaceMember {
+  _id: string;
+  name: string;
+  role?: string;
+}
+
+interface BoardWorkspace {
+  _id: string;
+  projects?: { _id: string }[];
+  members?: { user?: WorkspaceMember; role?: string }[];
+}
+
+interface BoardOutletContext {
+  workspaces: BoardWorkspace[];
 }
 
 interface ActiveCardData {
@@ -66,6 +82,7 @@ export function formatActivityTime(createdAt?: string): string {
 
 export const KanbanBoard: React.FC = () => {
   const { projectId } = useParams<{ projectId: string }>();
+  const { workspaces } = useOutletContext<BoardOutletContext>();
   const [columns, setColumns] = useState<ColumnType[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeCard, setActiveCard] = useState<ActiveCardData | null>(null);
@@ -97,22 +114,14 @@ export const KanbanBoard: React.FC = () => {
   const [activityLogPage, setActivityLogPage] = useState(0);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  let currentMembers: any[] = [];
-  try {
-    const workspacesData = JSON.parse(localStorage.getItem('workspaces') || '[]');
-    if (Array.isArray(workspacesData)) {
-      const currentWorkspace = workspacesData.find(
-        (ws: any) => ws?.projects?.some((p: any) => p?._id === projectId)
-      );
-      if (currentWorkspace && Array.isArray(currentWorkspace.members)) {
-        currentMembers = currentWorkspace.members
-          .map((m: any) => (m?.user ? m.user : null))
-          .filter(Boolean);
-      }
-    }
-  } catch (e) {
-    console.error('Error parsing workspaces from local storage', e);
-  }
+  const currentWorkspace = workspaces.find((workspace) =>
+    workspace.projects?.some((project) => project._id === projectId)
+  );
+  const currentMembers: WorkspaceMember[] = (currentWorkspace?.members ?? [])
+    .reduce<WorkspaceMember[]>((members, member) => {
+      if (member.user) members.push({ ...member.user, role: member.role });
+      return members;
+    }, []);
 
   // ── Track recent project ──
   useEffect(() => {
@@ -507,6 +516,7 @@ export const KanbanBoard: React.FC = () => {
                     searchTerm={searchTerm}
                     priorityFilter={priorityFilter}
                     assigneeFilter={assigneeFilter}
+                    currentMembers={currentMembers}
                     newCardAdded={newCardAdded}
                     // Lifted cards — board owns the order
                     cards={columnCards[column._id]}
@@ -607,8 +617,9 @@ export const KanbanBoard: React.FC = () => {
                       <label key={member._id} className="flex items-center gap-2 cursor-pointer group">
                         <input type="checkbox" value={member._id} checked={taskAssignees.includes(member._id)}
                           onChange={(e) => {
-                            if (e.target.checked) setTaskAssignees([...taskAssignees, member._id]);
-                            else setTaskAssignees(taskAssignees.filter((id) => id !== member._id));
+                            setTaskAssignees((previous) => e.target.checked
+                              ? previous.includes(member._id) ? previous : [...previous, member._id]
+                              : previous.filter((id) => id !== member._id));
                           }}
                           className="w-4 h-4 rounded border-[#3C3C3E] bg-[#2C2C2E] text-indigo-500 focus:ring-indigo-500 focus:ring-offset-0" />
                         <span className="text-sm text-gray-300 group-hover:text-white transition-colors">{member.name}</span>

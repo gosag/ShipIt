@@ -537,7 +537,7 @@ const MainOutlet = () => {
           </button>
         </header>
         <div className="app-content custom-scrollbar">
-          <Outlet context={{ refreshWorkspaces: getWorkspace, refreshUserData }} />
+          <Outlet context={{ workspaces, refreshWorkspaces: getWorkspace, refreshUserData }} />
         </div>
       </main>
 
