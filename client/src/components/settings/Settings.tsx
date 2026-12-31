@@ -565,7 +565,7 @@ const Settings = () => {
             </div>
             </div>
 
-            <div className="settings-card-grid settings-account-grid">
+            <div className={`settings-card-grid settings-account-grid${user?.googleId ? " has-single-card" : ""}`}>
             <div className={cardClass}>
               <h2 className="settings-card-title">
                 <Mail className="h-5 w-5 text-zinc-500" />
