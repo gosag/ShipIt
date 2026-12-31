@@ -1,587 +1,638 @@
-import { Outlet, NavLink , useNavigate} from "react-router-dom";
-import { useState ,useEffect} from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  FolderKanban, 
-  LayoutDashboard, 
-  Plus, 
-   
-  Search,
-  Menu,
-  X,
   Bell,
-  PanelLeftClose,
+  ChevronDown,
+  ChevronRight,
+  FolderKanban,
+  LayoutDashboard,
   Loader2,
-  Settings
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Settings,
+  X,
 } from "lucide-react";
 import { api } from "../../axios";
 import socket from "../../../socket";
+import "./mainOutlet.css";
 
-const Modal = ({ isOpen, onClose, title, children }: any) => {
+interface Project {
+  _id: string;
+  name: string;
+}
+
+interface Workspace {
+  _id: string;
+  name: string;
+  slug: string;
+  owner: string;
+  avatar?: string;
+  members: { user?: { _id: string; name: string }; role?: string }[];
+  projects: Project[];
+}
+
+interface UserData {
+  name: string;
+  email: string;
+  _id: string;
+  avatar: string;
+  username: string;
+  googleId?: string;
+}
+
+interface Notification {
+  _id: string;
+  message: string;
+  createdAt: string;
+  read: boolean;
+  status: string;
+  type: string;
+  workspace: string;
+  sender: string;
+}
+
+const readStoredValue = <T,>(key: string, fallback: T): T => {
+  try {
+    const stored = localStorage.getItem(key);
+    return stored ? JSON.parse(stored) as T : fallback;
+  } catch (error) {
+    console.error(`Could not read ${key} from local storage:`, error);
+    return fallback;
+  }
+};
+
+const Modal = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+}) => {
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose}></div>
-      <div className="relative z-10 w-full max-w-md p-6 bg-[#1C1C1E] border border-[#2C2C2E] shadow-2xl rounded-xl">
-        <h2 className="mb-4 text-xl font-semibold text-white">{title}</h2>
+    <div
+      className="app-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+      }}
+    >
+      <section className="app-modal" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
+        <div className="app-modal-heading">
+          <h2 id="app-modal-title">{title}</h2>
+          <button type="button" className="app-icon-button" onClick={onClose} aria-label="Close dialog">
+            <X size={17} />
+          </button>
+        </div>
         {children}
-        <button 
-          onClick={onClose}
-          className="absolute top-4 right-4 p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors"
-        >
-          <X size={18} />
-        </button>
-      </div>
+      </section>
     </div>
   );
 };
 
 const MainOutlet = () => {
-    const [isSidebarOpen, setSidebarOpen] = useState(false);
-    const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
-    const [projectModalOpen, setProjectModalOpen] = useState(false);
-    const savedUserData = localStorage.getItem("userData");
-    const [userData,setUserData]=useState<{name:string,email:string,_id:string, avatar:string, username:string, googleId?:string} | null>(savedUserData ? JSON.parse(savedUserData) : null);
-    const [workspaces, setWorkspaces] = useState<{_id:string, name:string, slug:string,owner:string, members:any[], projects:any[]}[]>([]);
-    const navigate=useNavigate();
-    const getWorkspace = async () => {
-      try {
-        const res = await api.get("/api/workspace/get-all");
-        const workspacesData = res.data;
-        const workspacesWithProjects = await Promise.all(
-          workspacesData.map(async (ws: any) => {
-            try {
-              const projectRes = await api.get(`/api/project/getAll/${ws._id}`);
-              return { ...ws, projects: projectRes.data };
-            } catch (err) {
-              return { ...ws, projects: [] };
-            }
-          })
-        );
-        
-        setWorkspaces(workspacesWithProjects);
-      } catch (err) {
-        console.log(err);
-      }
-    };
+  const [isSidebarOpen, setSidebarOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(() => localStorage.getItem("shipit-sidebar-collapsed") === "true");
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<string[]>(
+    () => readStoredValue("shipit-collapsed-workspaces", [])
+  );
+  const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [userData, setUserData] = useState<UserData | null>(() => readStoredValue<UserData | null>("userData", null));
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(
+    () => readStoredValue<Workspace[]>("workspaces", [])
+  );
+  const [newWorkspaceName, setNewWorkspaceName] = useState("");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectDescription, setNewProjectDescription] = useState("");
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
+  const [showDeleteProjectModal, setShowDeleteProjectModal] = useState(false);
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const mobileMenuRef = useRef<HTMLButtonElement>(null);
+  const closeSidebarRef = useRef<HTMLButtonElement>(null);
+  const wasSidebarOpen = useRef(false);
+  const navigate = useNavigate();
+  const location = useLocation();
 
-    const refreshUserData = async () => {
-      try {
-        const res = await api.get("/api/auth/user-info");
-        const returnedData = res.data;
-        setUserData(returnedData);
-        localStorage.setItem("userData", JSON.stringify(returnedData));
-        localStorage.setItem("userProfile", returnedData.avatar || "");
-      } catch (err) {
-        console.log(err);
-      }
-    };
+  const getWorkspace = async () => {
+    try {
+      const response = await api.get("/api/workspace/get-all");
+      const workspacesWithProjects = await Promise.all(
+        response.data.map(async (workspace: Workspace) => {
+          try {
+            const projectResponse = await api.get(`/api/project/getAll/${workspace._id}`);
+            return { ...workspace, projects: projectResponse.data };
+          } catch (error) {
+            console.error(`Could not load projects for workspace ${workspace._id}:`, error);
+            return { ...workspace, projects: [] };
+          }
+        })
+      );
+      setWorkspaces(workspacesWithProjects);
+      return workspacesWithProjects;
+    } catch (error) {
+      console.error("Could not load workspaces:", error);
+      return [];
+    }
+  };
 
-    useEffect(() => {
+  const refreshUserData = async () => {
+    try {
+      const response = await api.get("/api/auth/user-info");
+      setUserData(response.data);
+      localStorage.setItem("userData", JSON.stringify(response.data));
+      localStorage.setItem("userProfile", response.data.avatar || "");
+    } catch (error) {
+      console.error("Could not refresh user profile:", error);
+    }
+  };
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
       refreshUserData();
       getWorkspace();
-    }, []);
-  useEffect(()=>{
-    if(workspaces.length>0){
-      localStorage.setItem("workspaces", JSON.stringify(workspaces));
+    });
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("workspaces", JSON.stringify(workspaces));
+  }, [workspaces]);
+
+  const handleDeleteProject = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!projectToDelete || deleteConfirmName !== projectToDelete.name) return;
+    try {
+      await api.delete(`/api/project/delete/${projectToDelete._id}`);
+      setShowDeleteProjectModal(false);
+      setProjectToDelete(null);
+      setDeleteConfirmName("");
+      await getWorkspace();
+      navigate("/");
+    } catch (error) {
+      console.error("Error deleting project:", error);
     }
-  },[workspaces])
-  //create new WorkSpace
-    const [newWorkspaceName, setNewWorkspaceName] = useState("");
-    const [newProjectName, setNewProjectName] = useState("");
-    const [newProjectDescription, setNewProjectDescription] = useState("");
-    const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
-    const [showDeleteProjectModal, setShowDeleteProjectModal] = useState(false);
-    const [projectToDelete, setProjectToDelete] = useState<any>(null);
-    const [deleteConfirmName, setDeleteConfirmName] = useState("");
+  };
 
-    const handleDeleteProject = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!projectToDelete || deleteConfirmName !== projectToDelete.name) return;
-      try {
-        await api.delete(`/api/project/delete/${projectToDelete._id}`);
-        setShowDeleteProjectModal(false);
-        setProjectToDelete(null);
-        setDeleteConfirmName("");
-        getWorkspace(); // Refresh list after deletion
-        navigate("/"); 
-      } catch (err) {
-        console.error("Error deleting project:", err);
+  const handleCreateWorkspace = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!newWorkspaceName.trim()) return;
+    setLoading(true);
+    try {
+      const slug = newWorkspaceName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const response = await api.post("/api/workspace/create", { name: newWorkspaceName, slug });
+      setNewWorkspaceName("");
+      if (response.status === 201) {
+        setWorkspaces((previous) => [...previous, { ...response.data, projects: [] }]);
+        navigate(`/workspace/${response.data._id}`);
       }
-    };
+      setWorkspaceModalOpen(false);
+    } catch (error) {
+      console.error("Error creating workspace:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    const handleCreateWorkspace = async (e: React.FormEvent) => {
-      setLoading(true);
-      e.preventDefault();
-      if (!newWorkspaceName.trim()) return;
-      try {
-        const slug = newWorkspaceName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        const res=  await api.post("/api/workspace/create", { name: newWorkspaceName, slug });
-        setNewWorkspaceName("");
-        if(res.status === 201){
-          setWorkspaces(prev=> [...prev, res.data])
-          navigate(`/workspace/${res.data._id}`);
-        }
-        setWorkspaceModalOpen(false);
-      } catch (err) {
-        console.error("Error creating workspace:", err);
-      }finally {
-        setLoading(false);
+  const handleCreateProject = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!newProjectName.trim() || !selectedWorkspaceId) return;
+    setLoading(true);
+    try {
+      const workspaceId = selectedWorkspaceId;
+      const response = await api.post(`/api/project/create/${workspaceId}`, {
+        name: newProjectName,
+        description: newProjectDescription,
+      });
+      setNewProjectName("");
+      setNewProjectDescription("");
+      setSelectedWorkspaceId("");
+      if (response.status === 201) {
+        setWorkspaces((previous) => previous.map((workspace) =>
+          workspace._id === workspaceId
+            ? { ...workspace, projects: [...workspace.projects, response.data] }
+            : workspace
+        ));
+        navigate(`/projects/${response.data._id}`);
       }
-    };
-   const [loading, setLoading] = useState(false);
-    const handleCreateProject = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!newProjectName.trim() || !selectedWorkspaceId) return;
-      try {
-        setLoading(true);
-        const res =await api.post(`/api/project/create/${selectedWorkspaceId}`, { name: newProjectName , description: newProjectDescription });
-        setNewProjectName("");
-        setSelectedWorkspaceId("");
-        if(res.status === 201){
-          setWorkspaces(prev => prev.map(ws=> ws._id === selectedWorkspaceId ? {...ws, projects: [...ws?.projects, res.data]} : ws));
-          navigate(`/projects/${res.data._id}`);
-        }
-        setProjectModalOpen(false);
-       
-      } catch (err) {
-        console.error("Error creating project:", err);
-      } finally {
-        setLoading(false);
-      }
+      setProjectModalOpen(false);
+    } catch (error) {
+      console.error("Error creating project:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
+  const toggleSidebar = () => setSidebarOpen((open) => !open);
+  const toggleCollapsed = () => {
+    setIsCollapsed((previous) => {
+      localStorage.setItem("shipit-sidebar-collapsed", String(!previous));
+      return !previous;
+    });
+  };
+  const toggleWorkspace = (workspaceId: string) => {
+    setCollapsedWorkspaces((previous) => {
+      const updated = previous.includes(workspaceId)
+        ? previous.filter((id) => id !== workspaceId)
+        : [...previous, workspaceId];
+      localStorage.setItem("shipit-collapsed-workspaces", JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  useEffect(() => {
+    if (isSidebarOpen) closeSidebarRef.current?.focus();
+    else if (wasSidebarOpen.current) mobileMenuRef.current?.focus();
+    wasSidebarOpen.current = isSidebarOpen;
+  }, [isSidebarOpen]);
+
+  useEffect(() => {
+    if (!isSidebarOpen && !showNotifications) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (showNotifications) setShowNotifications(false);
+      else setSidebarOpen(false);
     };
-  
-    const toggleSidebar = () => setSidebarOpen(!isSidebarOpen);
-   const firstLetter=(name:string)=>{
-    if (!name) return "";
-    const parts = name.trim().split(" ");
-    const firstInitial = parts[0] ? parts[0][0] : "";
-    const lastInitial = parts.length > 1 ? parts[parts.length - 1][0] : "";
-    return (firstInitial + lastInitial).toUpperCase();
-   };
-   const [notifications, setNotifications] = useState<any[]>([]);
-   const [showNotifications, setShowNotifications] = useState(false);
-   const [notificationsToProcess, setNotificationsToProcess] = useState<any>(null);
-   const [unreadCount, setUnreadCount] = useState(0);
-  useEffect(()=>{
-    const fetchNotifications = async () => {
-      try {
-        const res = await api.get("/api/notification");
-        const data = res.data;
-        const sortedNotifications = data.filter((n: any)=> n.status==="pending").sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setNotificationsToProcess(sortedNotifications);
-        setNotifications(data);
-      } catch (err) {
-        console.error("Error fetching notifications:", err);
-      }
-    };``
-    fetchNotifications();
-  },[showNotifications]);
-  useEffect(()=>{
-    const fetchUnreadCount = async () => {
-      try {
-        const res = await api.get("/api/notification/unread-count");
-        setUnreadCount(res.data.unreadCount);
-      } catch (err: any) {
-        console.error("Error fetching unread count:", err.response?.data?.error || err);
-      } 
-    };
-    fetchUnreadCount();
-  },[notificationsToProcess])
-const joinRequestHandler = async (notificationId: string, workspaceId: string, userId: string, status: string) => {
-  let response: any;
-  try {
-       if(status==="accepted"){
-          response= await  api.put(`/api/workspace/join-request/${workspaceId}/accept`, { userId, notificationId });
-          if(response.status === 200){
-            getWorkspace();
-          }
-       }
-       if(status==="rejected"){
-        response =  await  api.put(`/api/workspace/join-request/${workspaceId}/reject`, { userId, notificationId });
-       }
-       if(response.status === 200){
-        setNotifications(prev => prev.filter(n => n._id !== notificationId));
-        alert(`Join request ${status} successfully`);
-       }
-   } catch (err: any) {
-  console.log(err.response?.data?.error || err);
-  alert(err.response?.data?.error || "An error occurred");
-}
-}
-const [avatarUrl, setAvatarUrl] = useState<string>("");
- useEffect(()=>{
-   setAvatarUrl(userData?.avatar || localStorage.getItem("userProfile") || "");
- },[userData])
- const updateNetificationsSeenData = async () =>{
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isSidebarOpen, showNotifications]);
+
+  const handleSidebarKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (!isSidebarOpen || event.key !== "Tab") return;
+    const focusable = event.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled])');
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const fetchNotifications = async () => {
+    try {
+      const response = await api.get("/api/notification");
+      setNotifications(response.data);
+    } catch (error) {
+      console.error("Error fetching notifications:", error);
+    }
+  };
+
+  const fetchUnreadCount = async () => {
+    try {
+      const response = await api.get("/api/notification/unread-count");
+      setUnreadCount(response.data.unreadCount);
+    } catch (error) {
+      console.error("Error fetching unread count:", error);
+    }
+  };
+
+  useEffect(() => {
+    void Promise.resolve().then(fetchNotifications);
+  }, [showNotifications]);
+
+  useEffect(() => {
+    void Promise.resolve().then(fetchUnreadCount);
+  }, []);
+
+  const updateNotificationsSeenData = async () => {
     try {
       await api.put("/api/notification/update-seen");
-    }catch(err){
-      console.error("Error updating notification seen data:", err);
+    } catch (error) {
+      console.error("Error updating notification seen data:", error);
     }
- }
-//make the user join their own socket room for receiving personal notifications
-  useEffect(()=>{
-    if(userData && userData._id){
-      socket.emit("join-personal-room", userData._id);
-    }
-    return ()=>{
-      if(userData && userData._id){
-        socket.off("join-personal-room");
+  };
+
+  const openNotifications = () => {
+    setShowNotifications(true);
+    updateNotificationsSeenData().then(fetchUnreadCount);
+  };
+
+  const handleJoinRequest = async (
+    notificationId: string,
+    workspaceId: string,
+    userId: string,
+    status: "accepted" | "rejected"
+  ) => {
+    try {
+      const endpoint = status === "accepted" ? "accept" : "reject";
+      const response = await api.put(`/api/workspace/join-request/${workspaceId}/${endpoint}`, {
+        userId,
+        notificationId,
+      });
+      if (response.status === 200) {
+        if (status === "accepted") await getWorkspace();
+        setNotifications((previous) => previous.filter((notification) => notification._id !== notificationId));
+        alert(`Join request ${status} successfully`);
       }
+    } catch (error: unknown) {
+      console.error("Could not process join request:", error);
+      const message = typeof error === "object" && error !== null && "response" in error
+        ? (error as { response?: { data?: { error?: string } } }).response?.data?.error
+        : undefined;
+      alert(message || "An error occurred");
     }
-  },[userData])
- //listen for personal notifications
- useEffect(()=>{
-   socket.on(`newNotification`, (notification) => {
-    setNotifications(prev => [notification, ...prev]);
-    setUnreadCount(prev => prev + 1);
-    console.log("Received personal notification:", notification);
-   });
+  };
+
+  useEffect(() => {
+    if (userData?._id) socket.emit("join-personal-room", userData._id);
     return () => {
-      socket.off(`newNotification`);
+      if (userData?._id) socket.off("join-personal-room");
     };
- },[userData])
+  }, [userData?._id]);
 
-    return (
-        <div className="flex h-screen overflow-hidden bg-[#0e0e0f] text-[#f2f2f2] font-sans antialiased selection:bg-indigo-500/30">
-            {/* Mobile Sidebar Overlay */}
-            {isSidebarOpen && (
-              <div 
-                className="fixed inset-0 bg-black/50 z-20 md:hidden"
-                onClick={toggleSidebar}
-              />
-            )}
+  useEffect(() => {
+    const onNewNotification = (notification: Notification) => {
+      setNotifications((previous) => [notification, ...previous]);
+      setUnreadCount((previous) => previous + 1);
+    };
+    socket.on("newNotification", onNewNotification);
+    return () => {
+      socket.off("newNotification", onNewNotification);
+    };
+  }, []);
 
-            {/* Sidebar */}
-            <aside 
-              className={`fixed max-h-screen inset-y-0 left-0 z-30 md:static md:inset-auto flex flex-col w-64 md:w-72 h-full border-r border-[#2C2C2E] bg-[#141415] transform transition-transform duration-300 ease-in-out md:translate-x-0 ${
-                isSidebarOpen ? "translate-x-0" : "-translate-x-full"
-              }`}
-            >
-                {/* Branding / Top Nav */}
-                <div className="flex items-center justify-between h-13 px-3.5 border-b border-white/8">
-                  <span className="text-[15px] font-semibold tracking-tight text-white">
-                    Ship<span className="text-[hsl(262,98%,60%)]">It</span>
-                  </span>
+  const currentPageTitle = (() => {
+    if (location.pathname === "/") return "Dashboard";
+    if (location.pathname === "/search") return "Search";
+    if (location.pathname === "/settings") return "Settings";
+    const workspaceMatch = location.pathname.match(/^\/workspace\/([^/]+)/);
+    if (workspaceMatch) return workspaces.find((workspace) => workspace._id === workspaceMatch[1])?.name || "Workspace";
+    const projectMatch = location.pathname.match(/^\/projects\/([^/]+)/);
+    if (projectMatch) {
+      return workspaces.flatMap((workspace) => workspace.projects)
+        .find((project) => project._id === projectMatch[1])?.name || "Project";
+    }
+    return "ShipIt";
+  })();
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => { setShowNotifications(true); updateNetificationsSeenData(); }}
-                      className="relative w-8 h-8 flex items-center justify-center rounded-md text-white/45 hover:text-white/85 hover:bg-white/[0.07] transition-colors"
-                      aria-label="Notifications"
-                    >
-                      <Bell size={17} />
-                      <span className={`absolute -top-1.25 -right-1 ${unreadCount > 0 ? 'w-4 h-4' : 'w-0 h-0'} text-xs flex items-center justify-center text-white rounded-full border-[1.5px] border-[#111113] ${unreadCount > 0 ? 'bg-red-500' : 'bg-white/20'}`}>
-                        {unreadCount > 0 ? (unreadCount > 9 ? "9+" : unreadCount) : null}
-                      </span>
-                    </button>
+  const sidebarClasses = [
+    "app-sidebar",
+    isCollapsed ? "is-collapsed" : "",
+    isSidebarOpen ? "is-mobile-open" : "",
+  ].filter(Boolean).join(" ");
 
-                    <div className="w-px h-4 md:hidden bg-white/10 mx-0.5" />
+  return (
+    <div className="app-shell">
+      {isSidebarOpen && <button className="app-sidebar-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
 
-                    <button
-                      onClick={toggleSidebar}
-                      className="md:hidden w-8 h-8 flex items-center justify-center rounded-md text-white/45 hover:text-white/85 hover:bg-white/[0.07] transition-colors"
-                      aria-label="Close sidebar"
-                    >
-                      <PanelLeftClose size={17} />
-                    </button>
-                  </div>
-                </div>
+      <aside id="app-sidebar" className={sidebarClasses} aria-label="Main navigation" onKeyDown={handleSidebarKeyDown}>
+        <div className="app-sidebar-brand">
+          <NavLink to="/" className="app-brand" onClick={() => setSidebarOpen(false)} aria-label="ShipIt dashboard">
+            <span className="app-brand-mark">S</span>
+            <span className="app-brand-name">Ship<span>It</span></span>
+          </NavLink>
+          <button
+            className="app-icon-button app-collapse-button"
+            onClick={toggleCollapsed}
+            aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {isCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+          <button ref={closeSidebarRef} className="app-icon-button app-close-mobile" onClick={() => setSidebarOpen(false)} aria-label="Close navigation">
+            <X size={17} />
+          </button>
+        </div>
 
-                <div  className="flex-1 px-3 py-4 space-y-6 max-h-[70%]">
-                    
-                    {/* General Links */}
-                    <div onClick={()=>{setSidebarOpen(false)}} className="space-y-1">
-                        <NavLink 
-                          to="/" 
-                          className={({isActive}) => `flex items-center gap-3 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors duration-150 ${isActive ? 'bg-[#2C2C2E] text-white' : 'text-gray-400 hover:text-gray-100 hover:bg-[#2C2C2E]/50'}`}
-                        >
-                          <LayoutDashboard size={16} className="animate-bounce"/> Dashboard
-                        </NavLink>
-                        <NavLink to="/search"
-                         
-                         className={({isActive}) => `flex items-center gap-3 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors duration-150 ${isActive ? 'bg-[#2C2C2E] text-white' : 'text-gray-400 hover:text-gray-100 hover:bg-[#2C2C2E]/50'}`}
-                        >
-                          <Search size={16} className="animate-pulse"/> Search
-                        </NavLink>
-                        <NavLink
-                          to="/settings"
-                          className={({isActive}) => `flex items-center gap-3 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors duration-150 ${isActive ? 'bg-[#2C2C2E] text-white' : 'text-gray-400 hover:text-gray-100 hover:bg-[#2C2C2E]/50'}`}
-                        >
-                          <Settings size={18} className=""/> Settings
-                        </NavLink>
+        <div className="app-sidebar-scroll">
+          <nav className="app-main-nav" aria-label="Primary">
+            <NavLink to="/" end title="Dashboard" onClick={() => setSidebarOpen(false)} className={({ isActive }) => `app-nav-link${isActive ? " is-active" : ""}`}>
+              <LayoutDashboard size={17} /><span>Dashboard</span>
+            </NavLink>
+            <NavLink to="/search" title="Search workspaces" onClick={() => setSidebarOpen(false)} className={({ isActive }) => `app-nav-link${isActive ? " is-active" : ""}`}>
+              <Search size={17} /><span>Search</span>
+            </NavLink>
+          </nav>
+
+          <section className="app-workspace-section">
+            <div className="app-section-label">
+              <span>Workspaces</span>
+              <div className="app-section-actions">
+                <button
+                  type="button"
+                  className="app-icon-button"
+                  title="Create project"
+                  aria-label="Create project"
+                  onClick={() => setProjectModalOpen(true)}
+                  disabled={!workspaces.length}
+                >
+                  <FolderKanban size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="app-icon-button"
+                  title="Create workspace"
+                  aria-label="Create workspace"
+                  onClick={() => setWorkspaceModalOpen(true)}
+                >
+                  <Plus size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="app-workspace-list">
+              {workspaces.map((workspace) => {
+                const isExpanded = !collapsedWorkspaces.includes(workspace._id);
+                return (
+                  <div className="app-workspace-group" key={workspace._id}>
+                    <div className="app-workspace-row">
+                      <NavLink
+                        to={`/workspace/${workspace._id}`}
+                        title={workspace.name}
+                        aria-label={`Workspace: ${workspace.name}`}
+                        onClick={() => setSidebarOpen(false)}
+                        className={({ isActive }) => `app-workspace-link${isActive ? " is-active" : ""}`}
+                      >
+                        {workspace.avatar
+                          ? <img src={workspace.avatar} alt="" className="app-workspace-avatar" />
+                          : <span className="app-workspace-avatar app-workspace-initial">{workspace.name.trim().charAt(0).toUpperCase() || "W"}</span>}
+                        <span className="app-nav-label">{workspace.name}</span>
+                      </NavLink>
+                      <button
+                        className="app-workspace-toggle"
+                        type="button"
+                        aria-label={`${isExpanded ? "Collapse" : "Expand"} ${workspace.name}`}
+                        aria-expanded={isExpanded}
+                        title={`${isExpanded ? "Collapse" : "Expand"} ${workspace.name}`}
+                        onClick={() => toggleWorkspace(workspace._id)}
+                      >
+                        {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      </button>
                     </div>
-
-                    {/* Workspaces Section */}
-                    <div className="space-y-4 max-h-[65%]  pb-3 overflow-y-auto custom-scrollbar">
-                        <div className="flex items-center justify-between px-3 group">
-                          <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Workspaces</h3>
-                          <div className="flex gap-1">
-                            <button 
-                              onClick={() => setProjectModalOpen(true)}
-                              className={`p-1 text-gray-400 hover:text-white ${workspaces.length>0? "":"hidden"} hover:bg-white/10 rounded-md transition-all`}
-                              title="Create Project"
-                            >
-                              <FolderKanban size={14} />
-                            </button>
-                            <button 
-                              onClick={() => setWorkspaceModalOpen(true)}
-                              className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-all"
-                              title="Create Workspace"
-                            >
-                              <Plus size={14} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div onClick={()=>{setSidebarOpen(false)}} className="space-y-2">
-                          {workspaces.map((ws: any) => (
-                            <div key={ws._id}  className="space-y-1">
-                              <NavLink 
-                                to={`/workspace/${ws._id}`} 
-                                className={({isActive}) => `flex items-center gap-3 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors duration-150 ${isActive ? 'bg-[#2C2C2E] text-white' : 'text-gray-400 hover:text-gray-100 hover:bg-[#2C2C2E]/50'}`}
-                              >
-                                {ws.avatar ? (
-                                  <img src={ws.avatar} alt="" className="w-5 h-5 rounded object-cover shrink-0" />
-                                ) : (
-                                  <div className="flex items-center justify-center w-5 h-5 bg-linear-to-br from-indigo-500 to-purple-600 rounded shrink-0">
-                                    <span className="text-[10px] text-white font-bold">{firstLetter(ws.name)}</span>
-                                  </div>
-                                )}
-                                <span className="truncate">{ws.name}</span>
-                              </NavLink>
-
-                              {/* Render Projects for this Workspace */}
-                              {ws.projects && ws.projects.length > 0 && (
-                                <div>
-                                <div className="pl-6 pr-3 space-y-1 mt-1 border-l border-[#2C2C2E]/30 ml-5.5">
-                                  {ws.projects.map((project: any) => (
-                                    <NavLink 
-                                      key={project._id}
-                                      to={`/projects/${project._id}`} 
-                                      className={({isActive}) => `flex items-center gap-1 py-1 text-sm font-medium rounded transition-colors duration-150 ${isActive ? 'text-white' : 'text-gray-400 hover:text-gray-100'}`}
-                                    >
-                                      <span className="">< FolderKanban size={16}/></span>
-                                      <span className="truncate">{project.name}</span>
-                                       
-                                    </NavLink>
-                                  ))}
-                                </div>
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                    </div>
-                </div>
-
-                {/* User Section */}
-                <div className="p-4 border-t border-[#2C2C2E]/50 mt-auto">
-                    <div className="flex items-center gap-3 px-2 py-2 text-sm font-medium rounded-lg text-gray-300 hover:text-white hover:bg-[#2C2C2E]/50 cursor-pointer transition-colors">
-                      {avatarUrl ? (
-                        <img src={avatarUrl} alt="User Avatar" className="w-8 h-8 rounded-full object-cover" />
-                      ) : (
-                        <img src="/placeholder-pp.jpg" alt="Default Avatar" className="w-8 h-8 rounded-full object-cover" />
-                      )}
-                      <div className="truncate">
-                        <p className="text-sm font-medium">{userData ? userData.name : "John Doe"}</p>
-                        <p className="text-xs text-gray-500 truncate">{userData?.username ? userData.username : userData?.email? userData.email:"@JohnDoe"}</p>
-                      </div>
-                    </div>
-                </div>
-            </aside>
-
-            {/* Main Content Area */}
-            <main className="flex-1 flex flex-col min-w-0 bg-[#0e0e0f] h-full overflow-hidden">
-                {/* Mobile Header */}
-                <header className="md:hidden flex items-center justify-between h-14 px-4 border-b border-[#2C2C2E] bg-[#141415]">
-                   <div className="flex items-center font-semibold text-white">
-                      Ship<span className="text-[hsl(262,98%,60%)]">It</span>
-                   </div>
-                   <button 
-                     className="p-1.5 text-gray-400 hover:text-white rounded-md hover:bg-white/5" 
-                     onClick={toggleSidebar}
-                   >
-                     <Menu size={20} />
-                   </button>
-                </header>
-
-                <div className="flex-1 overflow-hidden bg-[#0e0e0f] flex flex-col">
-                  <div className="flex-1 w-full p-4 md:p-6 overflow-x-hidden overflow-y-auto custom-scrollbar">
-                    <Outlet context={{ refreshWorkspaces: getWorkspace, refreshUserData }} />
-                  </div>
-                </div>
-            </main>
-
-            {/* Modals */}
-            <Modal isOpen={workspaceModalOpen} onClose={() => setWorkspaceModalOpen(false)} title="Create Workspace">
-              <form className="space-y-4" onSubmit={handleCreateWorkspace}>
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Workspace Name</label>
-                  <input 
-                    type="text" 
-                    value={newWorkspaceName} 
-                    onChange={e => setNewWorkspaceName(e.target.value)} 
-                    className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-white transition-all placeholder:text-gray-500" 
-                    placeholder="e.g. Acme Corp" 
-                    autoFocus 
-                    required 
-                  />
-                </div>
-                <div className="flex justify-end gap-3 mt-6">
-                  <button type="button" onClick={() => setWorkspaceModalOpen(false)} className="px-4 py-2 text-sm font-medium text-gray-300 hover:text-white transition-colors">Cancel</button>
-                  <button type="submit" disabled={loading} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm">
-                    {loading ? <Loader2 className="animate-spin" /> : 'Create Workspace'}
-                  </button>
-                </div>
-              </form>
-            </Modal>
-
-            <Modal isOpen={projectModalOpen} onClose={() => setProjectModalOpen(false)} title="Create Project">
-              <form className="space-y-4" onSubmit={handleCreateProject}>
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Workspace</label>
-                  <select 
-                    value={selectedWorkspaceId} 
-                    onChange={e => setSelectedWorkspaceId(e.target.value)} 
-                    className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-white transition-all"
-                    required
-                  >
-                    <option value="" disabled>Select a Workspace</option>
-                    {workspaces.map(ws => (
-                      <option key={ws._id} value={ws._id}>{ws.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Project Name</label>
-                  <input 
-                    type="text" 
-                    value={newProjectName} 
-                    onChange={e => setNewProjectName(e.target.value)} 
-                    className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-white transition-all placeholder:text-gray-500" 
-                    placeholder="e.g. Q4 Marketing" 
-                    autoFocus 
-                    required 
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Description</label>
-                  <textarea 
-                    value={newProjectDescription} 
-                    onChange={e => setNewProjectDescription(e.target.value)} 
-                    className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-white transition-all placeholder:text-gray-500" 
-                    placeholder="Short description (optional)" 
-                    rows={3}
-                  />
-                </div>
-
-                {/* Identifier optionally removed since endpoint mostly relies on name/workspace */}
-                <div className="flex justify-end gap-3 mt-6">
-                  <button type="button"  onClick={() => setProjectModalOpen(false)} className="px-4 py-2 text-sm font-medium text-gray-300 hover:text-white transition-colors">Cancel</button>
-                  <button type="submit" disabled={loading} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm">
-                    {loading ? <Loader2 className="animate-spin" /> : 'Create Project'}
-                  </button>
-                </div>
-              </form>
-            </Modal>
-
-            <Modal isOpen={showDeleteProjectModal} onClose={() => setShowDeleteProjectModal(false)} title="Delete Project">
-              <form className="space-y-4" onSubmit={handleDeleteProject}>
-                <div>
-                  <p className="text-sm text-gray-400 mb-4">
-                    This action cannot be undone. This will permanently delete the 
-                    <span className="font-semibold text-white px-1">{projectToDelete?.name}</span> 
-                    project and all of its tasks.
-                  </p>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
-                    Type <span className="font-mono text-red-400 bg-red-400/10 px-1 py-0.5 rounded">{projectToDelete?.name}</span> to confirm
-                  </label>
-                  <input 
-                    type="text" 
-                    value={deleteConfirmName} 
-                    onChange={e => setDeleteConfirmName(e.target.value)} 
-                    className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 text-white transition-all placeholder:text-gray-500" 
-                    placeholder="Project Name" 
-                    autoFocus 
-                    required 
-                  />
-                </div>
-                <div className="flex justify-end gap-3 mt-6">
-                  <button type="button" onClick={() => setShowDeleteProjectModal(false)} className="px-4 py-2 text-sm font-medium text-gray-300 hover:text-white transition-colors">Cancel</button>
-                  <button 
-                    type="submit" 
-                    disabled={deleteConfirmName !== projectToDelete?.name}
-                    className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    Delete Project
-                  </button>
-                </div>
-              </form>
-            </Modal>
-            {showNotifications && (
-              <div className="inset-0 fixed z-50 flex items-center justify-center">
-                <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowNotifications(false)}></div>
-                <div className="relative z-10 w-full max-w-md max-h-[80vh] flex flex-col bg-[#1C1C1E] border border-[#2C2C2E] shadow-2xl rounded-xl">
-                  <div className="flex items-center justify-between p-4 border-b border-[#2C2C2E]/50">
-                    <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                       <Bell size={18} className="text-indigo-400" /> Notifications
-                    </h2>
-                    <button 
-                      onClick={() => setShowNotifications(false)}
-                      className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors"
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-                  <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-                    {notifications.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-10 text-gray-400">
-                        <Bell size={32} className="mb-3 opacity-20" />
-                        <p className="text-sm">You have no new notifications.</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {notifications.map((notification) => (
-                          <div key={notification._id} className="p-3 bg-[#2C2C2E]/50 border border-[#3C3C3E]/50 rounded-lg flex flex-col gap-2 transition hover:bg-[#2C2C2E]">
-                            <p className="text-sm text-gray-200 leading-relaxed">{notification.message}</p>
-                            <span className="text-xs text-gray-500">
-                              {new Date(notification.createdAt).toLocaleDateString()} at {new Date(notification.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                            {((notification.type === 'join_request'|| notification.type === 'invitation') && notification.status === 'pending') && (
-                              <div className="flex gap-2 mt-2">
-                                <button
-                                  onClick={() => joinRequestHandler(notification._id, notification.workspace, notification.sender, 'accepted')}
-                                  className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
-                                >
-                                  Accept
-                                </button>
-                                <button
-                                  onClick={() => joinRequestHandler(notification._id, notification.workspace, notification.sender, 'rejected')}
-                                  className="flex-1 px-3 py-1.5 text-xs font-semibold text-gray-300 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg hover:bg-red-500/10 hover:border-red-500/20 hover:text-red-400 transition-all"
-                                >
-                                  Reject
-                                </button>
-                              </div>
-                            )}
-                            {notification.type === 'join_request' && notification.status !== 'pending' && (
-                               <div className="mt-1">
-                                 <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${notification.status === 'accepted' ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'}`}>
-                                    {notification.status.charAt(0).toUpperCase() + notification.status.slice(1)}
-                                 </span>
-                               </div>
-                            )}
-                          </div>
+                    {isExpanded && workspace.projects.length > 0 && (
+                      <div className="app-project-list">
+                        {workspace.projects.map((project) => (
+                          <NavLink
+                            key={project._id}
+                            to={`/projects/${project._id}`}
+                            title={project.name}
+                            aria-label={`Project: ${project.name}`}
+                            onClick={() => setSidebarOpen(false)}
+                            className={({ isActive }) => `app-project-link${isActive ? " is-active" : ""}`}
+                          >
+                            <FolderKanban size={15} />
+                            <span className="app-nav-label">{project.name}</span>
+                          </NavLink>
                         ))}
                       </div>
                     )}
                   </div>
-                </div>
-              </div>
-            )}
+                );
+              })}
+              {workspaces.length === 0 && <p className="app-workspace-empty">No workspaces yet</p>}
+            </div>
+          </section>
         </div>
-    );
+
+        <div className="app-sidebar-footer">
+          <NavLink to="/settings" title="Settings" onClick={() => setSidebarOpen(false)} className={({ isActive }) => `app-nav-link app-settings-link${isActive ? " is-active" : ""}`}>
+            <Settings size={17} /><span>Settings</span>
+          </NavLink>
+          <button className="app-account-button" onClick={() => { navigate("/settings"); setSidebarOpen(false); }} title={userData?.name || "Account settings"}>
+            {userData?.avatar
+              ? <img className="app-user-avatar" src={userData.avatar} alt="" />
+              : <span className="app-user-avatar app-user-initial">{userData?.name?.trim().charAt(0).toUpperCase() || "U"}</span>}
+            <span className="app-account-copy">
+              <strong>{userData?.name || "Your account"}</strong>
+              <small>{userData?.username || userData?.email || ""}</small>
+            </span>
+            <ChevronDown className="app-account-chevron" size={15} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="app-main">
+        <header className="app-topbar">
+          <button
+            ref={mobileMenuRef}
+            className="app-icon-button app-mobile-menu"
+            onClick={toggleSidebar}
+            aria-label="Open navigation"
+            aria-expanded={isSidebarOpen}
+            aria-controls="app-sidebar"
+          >
+            <Menu size={18} />
+          </button>
+          <h1 title={currentPageTitle}>{currentPageTitle}</h1>
+          <button className="app-icon-button app-notification-button" onClick={openNotifications} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`} title="Notifications">
+            <Bell size={17} />
+            {unreadCount > 0 && <span className="app-notification-count">{unreadCount > 9 ? "9+" : unreadCount}</span>}
+          </button>
+        </header>
+        <div className="app-content custom-scrollbar">
+          <Outlet context={{ refreshWorkspaces: getWorkspace, refreshUserData }} />
+        </div>
+      </main>
+
+      <Modal isOpen={workspaceModalOpen} onClose={() => setWorkspaceModalOpen(false)} title="Create workspace">
+        <form className="app-form" onSubmit={handleCreateWorkspace}>
+          <label>Workspace name
+            <input type="text" value={newWorkspaceName} onChange={(event) => setNewWorkspaceName(event.target.value)} placeholder="e.g. Acme Corp" autoFocus required />
+          </label>
+          <div className="app-form-actions">
+            <button type="button" className="app-button app-button-secondary" onClick={() => setWorkspaceModalOpen(false)}>Cancel</button>
+            <button type="submit" className="app-button app-button-primary" disabled={loading}>
+              {loading ? <Loader2 className="app-spinner" size={15} /> : <Plus size={15} />} Create workspace
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={projectModalOpen} onClose={() => setProjectModalOpen(false)} title="Create project">
+        <form className="app-form" onSubmit={handleCreateProject}>
+          <label>Workspace
+            <select value={selectedWorkspaceId} onChange={(event) => setSelectedWorkspaceId(event.target.value)} required>
+              <option value="" disabled>Select a workspace</option>
+              {workspaces.map((workspace) => <option key={workspace._id} value={workspace._id}>{workspace.name}</option>)}
+            </select>
+          </label>
+          <label>Project name
+            <input type="text" value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="e.g. Q4 Marketing" autoFocus required />
+          </label>
+          <label>Description
+            <textarea value={newProjectDescription} onChange={(event) => setNewProjectDescription(event.target.value)} placeholder="Short description (optional)" rows={3} />
+          </label>
+          <div className="app-form-actions">
+            <button type="button" className="app-button app-button-secondary" onClick={() => setProjectModalOpen(false)}>Cancel</button>
+            <button type="submit" className="app-button app-button-primary" disabled={loading}>
+              {loading ? <Loader2 className="app-spinner" size={15} /> : <Plus size={15} />} Create project
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={showDeleteProjectModal} onClose={() => setShowDeleteProjectModal(false)} title="Delete project">
+        <form className="app-form" onSubmit={handleDeleteProject}>
+          <p className="app-delete-copy">This permanently deletes <strong>{projectToDelete?.name}</strong> and all of its cards.</p>
+          <label>Type “{projectToDelete?.name}” to confirm
+            <input type="text" value={deleteConfirmName} onChange={(event) => setDeleteConfirmName(event.target.value)} required />
+          </label>
+          <div className="app-form-actions">
+            <button type="button" className="app-button app-button-secondary" onClick={() => setShowDeleteProjectModal(false)}>Cancel</button>
+            <button type="submit" className="app-button app-button-danger" disabled={deleteConfirmName !== projectToDelete?.name}>Delete project</button>
+          </div>
+        </form>
+      </Modal>
+
+      {showNotifications && (
+        <div className="app-modal-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setShowNotifications(false);
+        }}>
+          <section className="app-notification-dialog" role="dialog" aria-modal="true" aria-labelledby="app-notification-title">
+            <div className="app-modal-heading">
+              <h2 id="app-notification-title"><Bell size={16} /> Notifications</h2>
+              <button type="button" className="app-icon-button" onClick={() => setShowNotifications(false)} aria-label="Close notifications" autoFocus>
+                <X size={17} />
+              </button>
+            </div>
+            <div className="app-notification-list">
+              {notifications.length === 0 ? (
+                <div className="app-notification-empty">
+                  <span className="app-notification-empty-icon"><Bell size={16} /></span>
+                  <strong>You’re all caught up.</strong>
+                  <span>No new notifications.</span>
+                </div>
+              ) : notifications.map((notification) => (
+                <article className={`app-notification-item${!notification.read ? " is-unread" : ""}`} key={notification._id}>
+                  <span className="app-notification-indicator" />
+                  <div className="app-notification-copy">
+                    <p>{notification.message}</p>
+                    <time>{new Date(notification.createdAt).toLocaleDateString()} · {new Date(notification.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+                    {((notification.type === "join_request" || notification.type === "invitation") && notification.status === "pending") && (
+                      <div className="app-notification-actions">
+                        <button onClick={() => handleJoinRequest(notification._id, notification.workspace, notification.sender, "accepted")}>Accept</button>
+                        <button onClick={() => handleJoinRequest(notification._id, notification.workspace, notification.sender, "rejected")}>Reject</button>
+                      </div>
+                    )}
+                    {notification.type === "join_request" && notification.status !== "pending" && (
+                      <span className={`app-notification-status ${notification.status}`}>{notification.status}</span>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
 };
 
 export default MainOutlet;

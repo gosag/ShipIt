@@ -1,32 +1,27 @@
-import { useEffect, useState, useCallback } from "react";
-import { useNavigate, Link, useOutletContext } from "react-router-dom";
-import { api } from "../../axios";
-import socket from "../../../socket";
-import { formatActivityTime } from "../board/KanbanBoard";
+import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import {
-  LayoutDashboard,
-  Loader2,
-  ClipboardList,
-  AlertTriangle,
-  Clock,
   Activity,
-  Building2,
-  Users,
-  FolderKanban,
-  Circle,
-  BarChart3,
-  UserX,
-  CalendarClock,
+  AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
   Bell,
-  MessageSquare,
-  ArrowRightLeft,
-  Zap,
-  Plus,
-  UserPlus,
+  Check,
   ChevronRight,
-  CheckCircle2,
+  Circle,
+  Clock3,
+  FolderKanban,
+  Layers3,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RotateCw,
+  Users,
   X,
 } from "lucide-react";
+import { api } from "../../axios";
+import socket from "../../../socket";
+import "./dashboard.css";
 
 interface OutletContext {
   refreshWorkspaces: () => Promise<void>;
@@ -42,6 +37,15 @@ interface DashboardCard {
   column: { _id: string; title: string } | null;
 }
 
+interface DashboardWorkspace {
+  _id: string;
+  name: string;
+  slug: string;
+  memberCount: number;
+  projectCount: number;
+  isAdmin: boolean;
+}
+
 interface DashboardData {
   personal: {
     assignedCards: DashboardCard[];
@@ -49,14 +53,7 @@ interface DashboardData {
     recentlyTouchedCards: DashboardCard[];
     activityCount: number;
   };
-  workspaces: {
-    _id: string;
-    name: string;
-    slug: string;
-    memberCount: number;
-    projectCount: number;
-    isAdmin: boolean;
-  }[];
+  workspaces: DashboardWorkspace[];
   recentProjects: {
     _id: string;
     name: string;
@@ -74,7 +71,7 @@ interface DashboardData {
     _id: string;
     action: string;
     createdAt: string;
-    user: { _id: string; name: string; email?: string };
+    user: { _id: string; name: string; email?: string } | null;
     project?: { _id: string; name: string };
     workspace: string;
   }[];
@@ -87,9 +84,9 @@ interface DashboardData {
   }[];
   notifications: {
     unreadCount: number;
-    unread: any[];
+    unread: { _id: string; message: string; createdAt: string; link?: string }[];
     cardsWithUnreadMessages: {
-      card: { _id: string; title: string; project: { name: string } };
+      card: { _id: string; title: string; project: { _id: string; name: string } };
       lastComment: { content: string; author: { name: string }; createdAt: string };
     }[];
     cardsMovedAssignedToYou: {
@@ -112,111 +109,102 @@ interface OnlineMember {
   avatar: string | null;
 }
 
-const PRIORITY_STYLES: Record<string, string> = {
-  urgent: "bg-red-500/10 text-red-400 border-red-500/20",
-  high: "bg-orange-500/10 text-orange-400 border-orange-500/20",
-  medium: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-  low: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20",
+interface ProjectOption {
+  _id: string;
+  name: string;
+}
+
+interface WorkspaceOption {
+  _id: string;
+  name: string;
+  projects: ProjectOption[];
+}
+
+type WorkTab = "assigned" | "urgent" | "recent";
+type OverviewTab = "workspaces" | "projects";
+
+const readDashboardStorage = <T,>(key: string, fallback: T): T => {
+  try {
+    const stored = localStorage.getItem(key);
+    return stored ? JSON.parse(stored) as T : fallback;
+  } catch (error) {
+    console.error(`Could not read ${key} from local storage:`, error);
+    return fallback;
+  }
 };
 
-const Modal = ({ isOpen, onClose, title, children }: { isOpen: boolean; onClose: () => void; title: string; children: React.ReactNode }) => {
+const priorityLabel: Record<string, string> = {
+  urgent: "Urgent",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+const Modal = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+}) => {
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md p-6 bg-[#1C1C1E] border border-[#2C2C2E] shadow-2xl rounded-xl">
-        <h2 className="mb-4 text-xl font-semibold text-white">{title}</h2>
+    <div className="ship-modal-backdrop" role="presentation" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section className="ship-modal" role="dialog" aria-modal="true" aria-labelledby="ship-modal-title">
+        <div className="ship-modal-heading">
+          <h2 id="ship-modal-title">{title}</h2>
+          <button type="button" className="ship-icon-button" onClick={onClose} aria-label="Close dialog">
+            <X size={17} />
+          </button>
+        </div>
         {children}
-        <button onClick={onClose} className="absolute top-4 right-4 p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors">
-          <X size={18} />
-        </button>
-      </div>
+      </section>
     </div>
   );
 };
 
-const CardRow = ({ card, onClick }: { card: DashboardCard; onClick: () => void }) => (
-  <button
-    onClick={onClick}
-    className="w-full min-h-18 shrink-0 flex items-center gap-3 p-3 rounded-xl bg-zinc-900/40 border border-zinc-800/60 hover:bg-zinc-800/40 hover:border-zinc-700/60 transition-all text-left group"
-  >
-    <div className="flex-1 min-w-0">
-      <p className="text-sm font-medium text-zinc-200 truncate group-hover:text-white transition-colors">{card.title}</p>
-      <p className="text-xs text-zinc-500 truncate mt-0.5">
-        {card.project?.name || "Project"} · {card.column?.title || "Column"}
-      </p>
-    </div>
-    <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium border capitalize ${PRIORITY_STYLES[card.priority] || PRIORITY_STYLES.medium}`}>
-      {card.priority}
-    </span>
-    <ChevronRight size={14} className="text-zinc-600 group-hover:text-zinc-400 shrink-0" />
-  </button>
-);
-
-const EmptyState = ({ icon: Icon, message }: { icon: React.ElementType; message: string }) => (
-  <div className="flex flex-col items-center justify-center py-8 text-zinc-500">
-    <Icon size={28} className="mb-2 opacity-20" />
-    <p className="text-sm">{message}</p>
-  </div>
-);
-
-const ItemScroll = ({
-  children,
-  itemHeight,
-  gap,
-  gapClass,
-  visibleCount = 2,
-}: {
-  children: React.ReactNode;
-  itemHeight: string;
-  gap: string;
-  gapClass: string;
-  visibleCount?: number;
-}) => (
-  <div
-    className={`${gapClass} overflow-y-auto custom-scrollbar`}
-    style={{
-      maxHeight: `calc(${visibleCount} * ${itemHeight} + ${Math.max(0, visibleCount - 1)} * ${gap})`,
-    }}
-  >
-    {children}
-  </div>
-);
-
-const SectionCard = ({
+const Section = ({
   title,
   icon: Icon,
-  iconColor,
-  children,
   action,
+  className = "",
+  children,
 }: {
   title: string;
-  icon: React.ElementType;
-  iconColor?: string;
-  children: React.ReactNode;
-  action?: React.ReactNode;
+  icon: typeof Layers3;
+  action?: ReactNode;
+  className?: string;
+  children: ReactNode;
 }) => (
-  <div className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-5 shadow-xl backdrop-blur-sm">
-    <div className="flex items-center justify-between mb-4">
-      <h2 className="text-sm font-semibold flex items-center gap-2 text-zinc-200">
-        <Icon size={16} className={iconColor || "text-zinc-500"} />
-        {title}
-      </h2>
+  <section className={`dash-panel ${className}`}>
+    <div className="dash-panel-header">
+      <h2><Icon size={16} aria-hidden="true" />{title}</h2>
       {action}
     </div>
     {children}
-  </div>
+  </section>
 );
 
-const StatCard = ({ label, value, icon: Icon, color }: { label: string; value: number | string; icon: React.ElementType; color: string }) => (
-  <div className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-4 flex items-center gap-4">
-    <div className={`p-2.5 rounded-xl ${color}`}>
-      <Icon size={18} />
-    </div>
-    <div>
-      <p className="text-2xl font-bold text-white">{value}</p>
-      <p className="text-xs text-zinc-500">{label}</p>
-    </div>
+const EmptyState = ({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description: string;
+  action?: ReactNode;
+}) => (
+  <div className="dash-empty">
+    <div className="dash-empty-mark"><Check size={16} aria-hidden="true" /></div>
+    <p className="dash-empty-title">{title}</p>
+    <p className="dash-empty-description">{description}</p>
+    {action}
   </div>
 );
 
@@ -227,12 +215,14 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [onlineByWorkspace, setOnlineByWorkspace] = useState<Record<string, OnlineMember[]>>({});
-  const [visitedProjects, setVisitedProjects] = useState<RecentProjectVisit[]>([]);
-
+  const [visitedProjects] = useState<RecentProjectVisit[]>(
+    () => readDashboardStorage<RecentProjectVisit[]>("recentProjects", [])
+  );
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
-
-  const [workspaces, setWorkspaces] = useState<any[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>(
+    () => readDashboardStorage<WorkspaceOption[]>("workspaces", [])
+  );
   const [newCardTitle, setNewCardTitle] = useState("");
   const [newCardWorkspace, setNewCardWorkspace] = useState("");
   const [newCardProject, setNewCardProject] = useState("");
@@ -240,17 +230,26 @@ const Dashboard = () => {
   const [columns, setColumns] = useState<{ _id: string; title: string }[]>([]);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectWorkspace, setNewProjectWorkspace] = useState("");
+  const [workTab, setWorkTab] = useState<WorkTab>("assigned");
+  const [overviewTab, setOverviewTab] = useState<OverviewTab>("workspaces");
+  const [creating, setCreating] = useState(false);
 
-  const userData = JSON.parse(localStorage.getItem("userData") || "{}");
+  let userData: { _id?: string; name?: string; avatar?: string } = {};
+  try {
+    userData = JSON.parse(localStorage.getItem("userData") || "{}");
+  } catch (parseError) {
+    console.error("Could not read the cached user profile:", parseError);
+  }
 
   const loadWorkspacesWithProjects = useCallback(async () => {
     const wsRes = await api.get("/api/workspace/get-all");
     const withProjects = await Promise.all(
-      wsRes.data.map(async (ws: any) => {
+      wsRes.data.map(async (ws: { _id: string }) => {
         try {
-          const pRes = await api.get(`/api/project/getAll/${ws._id}`);
-          return { ...ws, projects: pRes.data };
-        } catch {
+          const projectRes = await api.get(`/api/project/getAll/${ws._id}`);
+          return { ...ws, projects: projectRes.data };
+        } catch (loadError) {
+          console.error(`Could not load projects for workspace ${ws._id}:`, loadError);
           return { ...ws, projects: [] };
         }
       })
@@ -266,9 +265,13 @@ const Dashboard = () => {
     try {
       const res = await api.get("/api/dashboard");
       setData(res.data);
-    } catch (err: any) {
-      console.error("Error fetching dashboard:", err);
-      setError(err.response?.data?.error || "Failed to load dashboard data");
+    } catch (fetchError: unknown) {
+      console.error("Error fetching dashboard:", fetchError);
+      const responseMessage =
+        typeof fetchError === "object" && fetchError !== null && "response" in fetchError
+          ? (fetchError as { response?: { data?: { error?: string } } }).response?.data?.error
+          : undefined;
+      setError(responseMessage || "Failed to load dashboard data");
       setData(null);
     } finally {
       setLoading(false);
@@ -276,27 +279,25 @@ const Dashboard = () => {
   }, []);
 
   useEffect(() => {
-    fetchDashboard();
-    const stored = JSON.parse(localStorage.getItem("recentProjects") || "[]");
-    setVisitedProjects(stored);
-
-    const cachedWorkspaces = JSON.parse(localStorage.getItem("workspaces") || "[]");
-    if (cachedWorkspaces.length) setWorkspaces(cachedWorkspaces);
-    else loadWorkspacesWithProjects();
+    void Promise.resolve().then(fetchDashboard);
+    if (!readDashboardStorage<WorkspaceOption[]>("workspaces", []).length) {
+      void Promise.resolve()
+        .then(loadWorkspacesWithProjects)
+        .catch((loadError) => console.error("Could not load workspaces:", loadError));
+    }
   }, [fetchDashboard, loadWorkspacesWithProjects]);
 
   useEffect(() => {
     if (!data?.workspaces.length || !userData._id) return;
 
     const handleOnlineMembers = (payload: { workspaceId: string; members: OnlineMember[] }) => {
-      setOnlineByWorkspace((prev) => ({ ...prev, [payload.workspaceId]: payload.members }));
+      setOnlineByWorkspace((previous) => ({ ...previous, [payload.workspaceId]: payload.members }));
     };
 
     socket.on("online-members", handleOnlineMembers);
-
-    data.workspaces.forEach((ws) => {
+    data.workspaces.forEach((workspace) => {
       socket.emit("join-workspace", {
-        workspaceId: ws._id,
+        workspaceId: workspace._id,
         userId: userData._id,
         userName: userData.name,
         avatar: userData.avatar,
@@ -305,20 +306,21 @@ const Dashboard = () => {
 
     return () => {
       socket.off("online-members", handleOnlineMembers);
-      data.workspaces.forEach((ws) => {
-        socket.emit("leave-workspace", { workspaceId: ws._id });
-      });
+      data.workspaces.forEach((workspace) => socket.emit("leave-workspace", { workspaceId: workspace._id }));
     };
   }, [data?.workspaces, userData._id, userData.name, userData.avatar]);
 
   useEffect(() => {
     if (!newCardProject) {
-      setColumns([]);
       return;
     }
     api.get(`/api/column/${newCardProject}`).then((res) => {
       setColumns(res.data);
-      if (res.data.length) setNewCardColumn(res.data[0]._id);
+      setNewCardColumn(res.data[0]?._id || "");
+    }).catch((loadError) => {
+      console.error("Could not load project columns:", loadError);
+      setColumns([]);
+      setNewCardColumn("");
     });
   }, [newCardProject]);
 
@@ -326,26 +328,30 @@ const Dashboard = () => {
     if (card.project?._id) navigate(`/projects/${card.project._id}`);
   };
 
-  const handleCreateCard = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateCard = async (event: FormEvent) => {
+    event.preventDefault();
     if (!newCardTitle.trim() || !newCardProject || !newCardColumn) return;
+    setCreating(true);
     try {
       await api.post(`/api/projects/${newCardProject}/columns/${newCardColumn}/cards`, {
         title: newCardTitle,
-        assignees: [userData._id],
+        assignees: userData._id ? [userData._id] : [],
       });
       setNewCardTitle("");
       setCardModalOpen(false);
-      fetchDashboard();
-    } catch (err) {
-      console.error(err);
+      await fetchDashboard();
+    } catch (createError) {
+      console.error("Failed to create card:", createError);
       alert("Failed to create card");
+    } finally {
+      setCreating(false);
     }
   };
 
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateProject = async (event: FormEvent) => {
+    event.preventDefault();
     if (!newProjectName.trim() || !newProjectWorkspace) return;
+    setCreating(true);
     try {
       await api.post(`/api/project/create/${newProjectWorkspace}`, { name: newProjectName });
       setNewProjectName("");
@@ -353,499 +359,549 @@ const Dashboard = () => {
       setProjectModalOpen(false);
       await loadWorkspacesWithProjects();
       await refreshWorkspaces();
-      fetchDashboard();
-    } catch (err) {
-      console.error(err);
+      await fetchDashboard();
+    } catch (createError) {
+      console.error("Failed to create project:", createError);
       alert("Failed to create project");
+    } finally {
+      setCreating(false);
     }
   };
 
-  const handleJoinRequest = async (notificationId: string, workspaceId: string, userId: string, status: string) => {
+  const handleJoinRequest = async (notificationId: string, workspaceId: string, userId: string, status: "accepted" | "rejected") => {
     try {
       const endpoint = status === "accepted" ? "accept" : "reject";
       await api.put(`/api/workspace/join-request/${workspaceId}/${endpoint}`, { notificationId, userId });
-      fetchDashboard();
-    } catch (err: any) {
-      alert(err.response?.data?.error || "Failed to process request");
+      await fetchDashboard();
+    } catch (requestError: unknown) {
+      console.error("Failed to process join request:", requestError);
+      const message = typeof requestError === "object" && requestError !== null && "response" in requestError
+        ? (requestError as { response?: { data?: { error?: string } } }).response?.data?.error
+        : undefined;
+      alert(message || "Failed to process request");
     }
   };
 
   const handleMarkAllRead = async () => {
     try {
       await api.patch("/api/notification/read-all");
-      fetchDashboard();
-    } catch (err) {
-      console.error(err);
+      await fetchDashboard();
+    } catch (readError) {
+      console.error("Failed to mark notifications as read:", readError);
     }
   };
 
-  const mergedRecentProjects = (() => {
-    const apiProjects = data?.recentProjects || [];
-    const visited = visitedProjects.slice(0, 4);
-    const seen = new Set<string>();
-    const merged: { _id: string; name: string; workspaceName: string; source: string }[] = [];
-
-    for (const v of visited) {
-      if (!seen.has(v._id)) {
-        seen.add(v._id);
-        merged.push({ _id: v._id, name: v.name, workspaceName: v.workspaceName, source: "visited" });
+  const recentProjects = (() => {
+    const unique = new Map<string, { _id: string; name: string; workspaceName: string; visitedAt?: string }>();
+    visitedProjects.slice(0, 4).forEach((project) => unique.set(project._id, project));
+    (data?.recentProjects || []).forEach((project) => {
+      if (!unique.has(project._id) && unique.size < 6) {
+        unique.set(project._id, {
+          _id: project._id,
+          name: project.name,
+          workspaceName: project.workspaceName,
+          visitedAt: project.lastActivity,
+        });
       }
-    }
-    for (const p of apiProjects) {
-      if (!seen.has(p._id) && merged.length < 6) {
-        seen.add(p._id);
-        merged.push({ _id: p._id, name: p.name, workspaceName: p.workspaceName, source: "activity" });
-      }
-    }
-    return merged;
+    });
+    return [...unique.values()];
   })();
 
-  const allOnlineMembers = Object.values(onlineByWorkspace).flat();
-  const uniqueOnline = Array.from(new Map(allOnlineMembers.map((m) => [m.userId, m])).values());
+  const onlineMembers = Array.from(
+    new Map(Object.values(onlineByWorkspace).flat().map((member) => [member.userId, member])).values()
+  );
+  const firstName = userData.name?.trim().split(/\s+/)[0] || "there";
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const workItems = {
+    assigned: data?.personal.assignedCards || [],
+    urgent: data?.personal.urgentCards || [],
+    recent: data?.personal.recentlyTouchedCards || [],
+  };
+  const currentCards = workItems[workTab];
+  const currentTabDescription: Record<WorkTab, string> = {
+    assigned: "Cards currently assigned to you.",
+    urgent: "High and urgent priority cards across your workspaces.",
+    recent: "Cards you have worked on recently.",
+  };
+  const handleWorkTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, current: WorkTab) => {
+    const tabs: WorkTab[] = ["assigned", "urgent", "recent"];
+    const currentIndex = tabs.indexOf(current);
+    const nextIndex = event.key === "ArrowRight"
+      ? (currentIndex + 1) % tabs.length
+      : event.key === "ArrowLeft"
+        ? (currentIndex + tabs.length - 1) % tabs.length
+        : event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? tabs.length - 1
+            : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setWorkTab(nextTab);
+    document.getElementById(`my-work-tab-${nextTab}`)?.focus();
+  };
+  const handleOverviewTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, current: OverviewTab) => {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const nextTab = current === "workspaces" ? "projects" : "workspaces";
+    setOverviewTab(nextTab);
+    document.getElementById(`overview-tab-${nextTab}`)?.focus();
+  };
+  const attentionCount =
+    (data?.notifications.unread.length || 0) +
+    (data?.notifications.cardsWithUnreadMessages.length || 0) +
+    (data?.notifications.cardsMovedAssignedToYou.length || 0);
+
+  const relativeTime = (date: string) => {
+    const timestamp = new Date(date).getTime();
+    if (Number.isNaN(timestamp)) return "";
+    const minutes = Math.max(0, Math.floor((new Date().getTime() - timestamp) / 60_000));
+    if (minutes < 1) return "Just now";
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours}h ago`;
+    if (hours < 48) return "Yesterday";
+    return new Date(timestamp).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      ...(new Date(timestamp).getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}),
+    });
+  };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-3 text-zinc-400">
-          <Loader2 className="h-8 w-8 animate-spin text-indigo-500" />
-          <p className="font-medium">Loading your dashboard...</p>
+      <div className="dash-page">
+        <div className="dash-skeleton-heading">
+          <span className="dash-skeleton dash-skeleton-title" />
+          <span className="dash-skeleton dash-skeleton-copy" />
+        </div>
+        <div className="dash-skeleton-metrics">
+          {[0, 1, 2, 3].map((item) => <span className="dash-skeleton" key={item} />)}
+        </div>
+        <div className="dash-skeleton-grid">
+          {[0, 1, 2, 3].map((item) => <span className="dash-skeleton dash-skeleton-panel" key={item} />)}
         </div>
       </div>
     );
   }
 
-  if (error) {
+  if (error || !data) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-4 text-center max-w-md">
-          <AlertTriangle className="h-10 w-10 text-red-400" />
+      <div className="dash-page dash-error-wrap">
+        <div className="dash-error">
+          <AlertTriangle size={20} aria-hidden="true" />
           <div>
-            <p className="font-medium text-zinc-200">Could not load dashboard</p>
-            <p className="text-sm text-zinc-500 mt-1">{error}</p>
+            <h1>Could not load dashboard</h1>
+            <p>{error || "Dashboard data is not available."}</p>
           </div>
-          <button
-            onClick={fetchDashboard}
-            className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
-          >
-            Try again
+          <button className="dash-button dash-button-secondary" onClick={fetchDashboard}>
+            <RotateCw size={14} /> Try again
           </button>
         </div>
       </div>
     );
   }
 
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const isThereAProject = workspaces.some((ws) => ws.projects && ws.projects.length > 0);
+  const metrics = [
+    { label: "Assigned to me", value: data.personal.assignedCards.length, icon: Layers3, tone: "neutral" },
+    { label: "High urgency", value: data.personal.urgentCards.length, icon: AlertCircle, tone: data.personal.urgentCards.length ? "danger" : "neutral" },
+    { label: "Notifications", value: data.notifications.unreadCount, icon: Bell, tone: data.notifications.unreadCount ? "accent" : "neutral" },
+    { label: "My activity", value: data.personal.activityCount, icon: Activity, tone: "neutral" },
+  ];
+
+  const statusItems = [
+    { label: "To do", value: data.boardHealth.byStatus.todo, color: "todo" },
+    { label: "In progress", value: data.boardHealth.byStatus.inProgress, color: "progress" },
+    { label: "Done", value: data.boardHealth.byStatus.done, color: "done" },
+    ...(data.boardHealth.byStatus.other > 0
+      ? [{ label: "Other", value: data.boardHealth.byStatus.other, color: "other" }]
+      : []),
+  ];
+
+  const activityDescription = (action: string) => {
+    const moved = action.match(/^Card titled:\s*(.+?)\s+moved from\s+\((.*?)\)\s+to\s+\((.*?)\)/i);
+    if (moved) return `moved ${moved[1]} from ${moved[2]} to ${moved[3]}`;
+    const created = action.match(/^Card titled:\s*(.+?)\s+created by/i);
+    if (created) return `created ${created[1]}`;
+    const deleted = action.match(/^Card titled:\s*\(?(.+?)\)?\s+deleted by/i);
+    if (deleted) return `deleted ${deleted[1]}`;
+    return action.replace(/^Card titled:\s*/, "").replace(/\s+with email:.*$/, "");
+  };
+
+  const formatDueDate = (date: string) => {
+    const due = new Date(date);
+    if (Number.isNaN(due.getTime())) return null;
+    return due.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+
+  const isOverdue = (date: string) => {
+    const due = new Date(date);
+    if (Number.isNaN(due.getTime())) return false;
+    due.setHours(23, 59, 59, 999);
+    return due.getTime() < new Date().getTime();
+  };
+
+  const notificationRoute = (link?: string) => {
+    if (!link) return undefined;
+    const projectId = link.match(/\/projects?\/([^/]+)/)?.[1];
+    if (projectId) return `/projects/${projectId}`;
+    const workspaceId = link.match(/\/workspaces?\/([^/]+)/)?.[1];
+    return workspaceId ? `/workspace/${workspaceId}` : undefined;
+  };
+
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-0">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-800 pb-6">
+    <div className="dash-page">
+      <header className="dash-page-heading">
         <div>
-          <div className="flex items-center gap-2 text-indigo-400 mb-1">
-            <LayoutDashboard size={22} />
-            <span className="text-sm font-medium">Dashboard</span>
+          <h1>{greeting}, {firstName}</h1>
+          <p>Here’s what’s happening across your workspaces.</p>
+        </div>
+        <div className="dash-page-actions">
+          {workspaces.some((workspace) => workspace.projects.length > 0) && (
+            <button className="dash-button dash-button-primary" onClick={() => setCardModalOpen(true)}>
+              <Plus size={15} /> New card
+            </button>
+          )}
+          {workspaces.length > 0 && (
+            <button className="dash-button dash-button-secondary" onClick={() => setProjectModalOpen(true)}>
+              <FolderKanban size={15} /> New project
+            </button>
+          )}
+        </div>
+      </header>
+
+      <section className="dash-metrics" aria-label="Your dashboard metrics">
+        {metrics.map(({ label, value, icon: Icon, tone }) => (
+          <div className="dash-metric" key={label}>
+            <div className={`dash-metric-icon ${tone}`}><Icon size={15} aria-hidden="true" /></div>
+            <div className="dash-metric-copy">
+              <span className="dash-metric-label">{label}</span>
+              <strong>{value.toLocaleString()}</strong>
+            </div>
           </div>
-          <h1 className="text-2xl md:text-3xl font-bold text-white tracking-tight">
-            {greeting}, {userData.name?.split(" ")[0] || "there"}
-          </h1>
-          <p className="text-zinc-400 text-sm mt-1">Your personal command center across all workspaces</p>
-        </div>
+        ))}
+      </section>
 
-        {/* Quick Actions */}
-        <div className={`flex flex-wrap gap-2 ${workspaces?.length > 0 ? '' : 'hidden'}`}>
-          <button
-            onClick={() => setCardModalOpen(true)}
-            className={`flex items-center gap-2 px-4 py-2 ${isThereAProject ? '' : 'hidden'} text-sm font-medium text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 transition-colors shadow-sm`}
-          >
-            <Plus size={16} /> New Card
-          </button>
-          <button
-            onClick={() => setProjectModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-zinc-200 bg-zinc-800 border border-zinc-700 rounded-xl hover:bg-zinc-700 transition-colors"
-          >
-            <FolderKanban size={16} /> New Project
-          </button>
-        </div>
-      </div>
-
-      {/* Stats Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard label="Assigned to you" value={data?.personal.assignedCards.length || 0} icon={ClipboardList} color="bg-indigo-500/10 text-indigo-400" />
-        <StatCard label="High urgency" value={data?.personal.urgentCards.length || 0} icon={AlertTriangle} color="bg-red-500/10 text-red-400" />
-        <StatCard label="Unread notifications" value={data?.notifications.unreadCount || 0} icon={Bell} color="bg-amber-500/10 text-amber-400" />
-        <StatCard label="Your activity" value={data?.personal.activityCount || 0} icon={Activity} color="bg-emerald-500/10 text-emerald-400" />
-      </div>
-
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Column 1: Personal Overview */}
-        <div className="space-y-6">
-          <SectionCard title="Assigned to you" icon={ClipboardList} iconColor="text-indigo-400">
-            {data?.personal.assignedCards.length ? (
-              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
-                {data.personal.assignedCards.map((card) => (
-                  <CardRow key={card._id} card={card} onClick={() => goToCard(card)} />
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={ClipboardList} message="No cards assigned to you" />
-            )}
-          </SectionCard>
-
-          <SectionCard title="High urgency" icon={Zap} iconColor="text-red-400">
-            {data?.personal.urgentCards.length ? (
-              <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar">
-                {data.personal.urgentCards.map((card) => (
-                  <CardRow key={card._id} card={card} onClick={() => goToCard(card)} />
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={Zap} message="No urgent cards right now" />
-            )}
-          </SectionCard>
-
-          <SectionCard title="Recently touched" icon={Clock} iconColor="text-amber-400">
-            {data?.personal.recentlyTouchedCards.length ? (
-              <ItemScroll itemHeight="4.5rem" gap="0.5rem" gapClass="space-y-2" visibleCount={1}>
-                {data.personal.recentlyTouchedCards.map((card) => (
-                  <CardRow key={card._id} card={card} onClick={() => goToCard(card)} />
-                ))}
-              </ItemScroll>
-            ) : (
-              <EmptyState icon={Clock} message="No recent card activity" />
-            )}
-          </SectionCard>
-        </div>
-
-        {/* Column 2: Workspace & Projects */}
-        <div className="space-y-6">
-          <SectionCard title="Your workspaces" icon={Building2} iconColor="text-indigo-400">
-            {data?.workspaces.length ? (
-              <div className="space-y-2 max-h-50 overflow-auto custom-scrollbar">
-                {data.workspaces.map((ws) => (
-                  <Link
-                    key={ws._id}
-                    to={`/workspace/${ws._id}`}
-                    className="flex items-center justify-between p-3 rounded-xl bg-zinc-900/40 border border-zinc-800/60 hover:bg-zinc-800/40 transition-all group"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-linear-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
-                        {ws.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-zinc-200 truncate">{ws.name}</p>
-                        <p className="text-xs text-zinc-500">{ws.memberCount} members · {ws.projectCount} projects</p>
-                      </div>
-                    </div>
-                    <ChevronRight size={14} className="text-zinc-600 group-hover:text-zinc-400 shrink-0" />
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={Building2} message="No workspaces yet" />
-            )}
-          </SectionCard>
-
-          <SectionCard title="Recent projects" icon={FolderKanban} iconColor="text-blue-400">
-            {mergedRecentProjects.length ? (
-              <div className="space-y-2">
-                {mergedRecentProjects.map((proj) => (
-                  <button
-                    key={proj._id}
-                    onClick={() => navigate(`/projects/${proj._id}`)}
-                    className="w-full flex items-center justify-between p-3 rounded-xl bg-zinc-900/40 border border-zinc-800/60 hover:bg-zinc-800/40 transition-all text-left group"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-zinc-200 truncate">{proj.name}</p>
-                      <p className="text-xs text-zinc-500">{proj.workspaceName}</p>
-                    </div>
-                    <span className="text-[10px] text-zinc-600 uppercase tracking-wider shrink-0 ml-2">
-                      {proj.source === "visited" ? "Visited" : "Active"}
+      <div className="dash-layout">
+        <div className="dash-primary-column">
+          <Section title="My work" icon={Layers3} className="dash-my-work">
+            <div className="dash-tabs" role="tablist" aria-label="My work filters">
+              {([
+                ["assigned", "Assigned to me"],
+                ["urgent", "High urgency"],
+                ["recent", "Recently touched"],
+              ] as const).map(([id, label]) => (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`my-work-tab-${id}`}
+                  aria-selected={workTab === id}
+                  aria-controls="my-work-panel"
+                  tabIndex={workTab === id ? 0 : -1}
+                  className={workTab === id ? "dash-tab active" : "dash-tab"}
+                  onClick={() => setWorkTab(id)}
+                  onKeyDown={(event) => handleWorkTabKeyDown(event, id)}
+                  key={id}
+                >
+                  {label}<span>{workItems[id].length}</span>
+                </button>
+              ))}
+            </div>
+            <div id="my-work-panel" role="tabpanel" aria-labelledby={`my-work-tab-${workTab}`} className="dash-task-list">
+              {currentCards.length ? currentCards.map((card) => (
+                <button key={card._id} className="dash-task-row" onClick={() => goToCard(card)}>
+                  <Circle size={16} className="dash-task-status" aria-hidden="true" />
+                  <span className="dash-task-main">
+                    <span className="dash-task-title" title={card.title}>{card.title}</span>
+                    <span className="dash-task-context">
+                      {card.project?.name || "Project"}
+                      {card.column?.title ? ` · ${card.column.title}` : ""}
                     </span>
+                  </span>
+                  <span className={`dash-priority priority-${card.priority || "medium"}`}>{priorityLabel[card.priority] || "Medium"}</span>
+                  {card.dueDate && formatDueDate(card.dueDate) && (
+                    <span className={`dash-task-date${isOverdue(card.dueDate) ? " is-overdue" : ""}`}>
+                      <Clock3 size={12} />{formatDueDate(card.dueDate)}
+                    </span>
+                  )}
+                  <ChevronRight className="dash-task-chevron" size={15} aria-hidden="true" />
+                </button>
+              )) : (
+                <EmptyState
+                  title={workTab === "urgent" ? "No urgent cards" : "You’re all caught up"}
+                  description={currentTabDescription[workTab]}
+                  action={workspaces.some((workspace) => workspace.projects.length > 0) ? (
+                    <button className="dash-text-action" onClick={() => setCardModalOpen(true)}><Plus size={13} /> Create a card</button>
+                  ) : undefined}
+                />
+              )}
+            </div>
+          </Section>
+
+          <Section
+            title={overviewTab === "workspaces" ? "Workspaces" : "Recent projects"}
+            icon={overviewTab === "workspaces" ? Users : FolderKanban}
+            className="dash-overview"
+            action={(
+              <div className="dash-panel-actions">
+                {onlineMembers.length > 0 && (
+                  <span className="dash-presence" title={`${onlineMembers.length} members online`}>
+                    <span className="dash-online-indicator" />{onlineMembers.length} online
+                  </span>
+                )}
+                <div className="dash-mini-tabs" role="tablist" aria-label="Workspace overview">
+                  <button
+                    type="button"
+                    id="overview-tab-workspaces"
+                    role="tab"
+                    tabIndex={overviewTab === "workspaces" ? 0 : -1}
+                    aria-selected={overviewTab === "workspaces"}
+                    aria-controls="overview-panel"
+                    onClick={() => setOverviewTab("workspaces")}
+                    onKeyDown={(event) => handleOverviewTabKeyDown(event, "workspaces")}
+                  >Workspaces</button>
+                  <button
+                    type="button"
+                    id="overview-tab-projects"
+                    role="tab"
+                    tabIndex={overviewTab === "projects" ? 0 : -1}
+                    aria-selected={overviewTab === "projects"}
+                    aria-controls="overview-panel"
+                    onClick={() => setOverviewTab("projects")}
+                    onKeyDown={(event) => handleOverviewTabKeyDown(event, "projects")}
+                  >Projects</button>
+                </div>
+              </div>
+            )}
+          >
+            <div id="overview-panel" role="tabpanel" aria-labelledby={`overview-tab-${overviewTab}`}>
+            {overviewTab === "workspaces" ? (
+              data.workspaces.length ? (
+                <div className="dash-rows">
+                  {data.workspaces.map((workspace) => (
+                    <Link to={`/workspace/${workspace._id}`} className="dash-overview-row" key={workspace._id}>
+                      <span className="dash-workspace-avatar">{workspace.name.trim().charAt(0).toUpperCase() || "W"}</span>
+                      <span className="dash-overview-main">
+                        <span className="dash-overview-name" title={workspace.name}>{workspace.name}</span>
+                        <span className="dash-overview-meta">
+                          {workspace.memberCount} {workspace.memberCount === 1 ? "member" : "members"} · {workspace.projectCount} {workspace.projectCount === 1 ? "project" : "projects"}
+                        </span>
+                      </span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState title="No workspaces yet" description="Create a workspace to bring your projects together." />
+              )
+            ) : recentProjects.length ? (
+              <div className="dash-rows">
+                {recentProjects.map((project) => (
+                  <button key={project._id} className="dash-overview-row" onClick={() => navigate(`/projects/${project._id}`)}>
+                    <span className="dash-project-icon"><FolderKanban size={15} /></span>
+                    <span className="dash-overview-main">
+                      <span className="dash-overview-name" title={project.name}>{project.name}</span>
+                      <span className="dash-overview-meta">{project.workspaceName || "Workspace"}</span>
+                    </span>
+                    <span className="dash-project-updated">{project.visitedAt ? relativeTime(project.visitedAt) : ""}</span>
+                    <ChevronRight size={15} aria-hidden="true" />
                   </button>
                 ))}
               </div>
             ) : (
-              <EmptyState icon={FolderKanban} message="Visit a project to see it here" />
+              <EmptyState title="No recent projects" description="Projects you visit will appear here." />
             )}
-          </SectionCard>
-
-          <SectionCard title="Online now" icon={Users} iconColor="text-emerald-400">
-            {uniqueOnline.length ? (
-              <div className="flex flex-wrap gap-2">
-                {uniqueOnline.map((member) => (
-                  <div
-                    key={member.userId}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium"
-                  >
-                    <Circle size={8} className="fill-emerald-400 text-emerald-400" />
-                    {member.avatar? <img src={member.avatar} alt={member.userName} className="w-7 h-7 rounded-full object-cover" />
-                    :<img src="/placeholder-pp.jpg" alt={member.userName} className="w-7 h-7 rounded-full object-cover" />}
-                    {member.userName}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={Users} message="No teammates online right now" />
-            )}
-          </SectionCard>
-
+            </div>
+          </Section>
         </div>
 
-        {/* Column 3: Health, Activity, Notifications */}
-        <div className="space-y-6">
-          <SectionCard title="Board health" icon={BarChart3} iconColor="text-purple-400">
-            <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { label: "To Do", value: data?.boardHealth.byStatus.todo || 0, color: "bg-zinc-600" },
-                  { label: "In Progress", value: data?.boardHealth.byStatus.inProgress || 0, color: "bg-blue-500" },
-                  { label: "Done", value: data?.boardHealth.byStatus.done || 0, color: "bg-emerald-500" },
-                ].map((s) => (
-                  <div key={s.label} className="text-center p-3 rounded-xl bg-zinc-950/50 border border-zinc-800/60">
-                    <p className="text-lg font-bold text-white">{s.value}</p>
-                    <p className="text-[10px] text-zinc-500 uppercase tracking-wider">{s.label}</p>
-                    <div className={`h-1 rounded-full mt-2 ${s.color} opacity-60`} style={{ width: `${Math.min(100, ((s.value / (data?.boardHealth.totalCards || 1)) * 100))}%`, margin: "8px auto 0" }} />
+        <div className="dash-secondary-column">
+          <Section title="Board overview" icon={Layers3}>
+            <div className="dash-board-summary">
+              <p><strong>{data.boardHealth.totalCards}</strong> {data.boardHealth.totalCards === 1 ? "card" : "cards"} across your workspaces</p>
+              <div className="dash-status-bar" role="img" aria-label={`Card statuses: ${statusItems.map((item) => `${item.label} ${item.value}`).join(", ")}`}>
+                {statusItems.map((item) => (
+                  <span key={item.label} className={`dash-status-segment ${item.color}`} style={{ width: `${data.boardHealth.totalCards ? (item.value / data.boardHealth.totalCards) * 100 : 0}%` }} />
+                ))}
+              </div>
+              <div className="dash-status-list">
+                {statusItems.map((item) => (
+                  <div className="dash-status-row" key={item.label}>
+                    <span className={`dash-status-dot ${item.color}`} />
+                    <span>{item.label}</span>
+                    <strong>{item.value}</strong>
                   </div>
                 ))}
               </div>
-              <div className="flex gap-3">
-                <div className="flex-1 flex items-center gap-2 p-3 rounded-xl bg-zinc-950/50 border border-zinc-800/60">
-                  <UserX size={14} className="text-amber-400 shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold text-white">{data?.boardHealth.unassignedCount || 0}</p>
-                    <p className="text-[10px] text-zinc-500">Unassigned</p>
-                  </div>
-                </div>
-                <div className="flex-1 flex items-center gap-2 p-3 rounded-xl bg-zinc-950/50 border border-zinc-800/60">
-                  <CalendarClock size={14} className="text-red-400 shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold text-white">{data?.boardHealth.overdueCount || 0}</p>
-                    <p className="text-[10px] text-zinc-500">Overdue</p>
-                  </div>
-                </div>
+              <div className="dash-board-foot">
+                <span>Unassigned <strong>{data.boardHealth.unassignedCount}</strong></span>
+                <span>Overdue <strong className={data.boardHealth.overdueCount ? "is-danger" : ""}>{data.boardHealth.overdueCount}</strong></span>
               </div>
             </div>
-          </SectionCard>
+          </Section>
 
-          <SectionCard
-            title="Notifications"
+          <Section
+            title="Needs attention"
             icon={Bell}
-            iconColor="text-amber-400"
-            action={
-              (data?.notifications.unreadCount || 0) > 0 ? (
-                <button onClick={handleMarkAllRead} className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors">
-                  Mark all read
-                </button>
-              ) : undefined
-            }
+            action={data.notifications.unreadCount > 0 ? (
+              <button className="dash-text-action" onClick={handleMarkAllRead}>Mark all read</button>
+            ) : undefined}
           >
-            <div className="space-y-3 max-h-48 overflow-y-auto custom-scrollbar">
-              {data?.notifications.unread.length ? (
-                data.notifications.unread.map((n: any) => (
-                  <div key={n._id} className="p-2.5 rounded-lg bg-amber-500/5 border border-amber-500/10">
-                    <p className="text-xs text-zinc-300 leading-relaxed">{n.message}</p>
-                    <p className="text-[10px] text-zinc-600 mt-1">{formatActivityTime(n.createdAt)}</p>
-                  </div>
-                ))
-              ) : (
-                <p className="text-xs text-zinc-500 text-center py-2">All caught up!</p>
-              )}
-
-              {data?.notifications.cardsWithUnreadMessages.length ? (
-                <div className="pt-2 border-t border-zinc-800/60">
-                  <p className="text-[10px] text-zinc-500 uppercase tracking-wider mb-2 flex items-center gap-1">
-                    <MessageSquare size={10} /> Unreplied messages
-                  </p>
-                  {data.notifications.cardsWithUnreadMessages.map((item) => (
-                    <button
-                      key={item.card._id}
-                      onClick={() => item.card && navigate(`/projects/${(item.card as any).project?._id || ""}`)}
-                      className="w-full text-left p-2 rounded-lg hover:bg-zinc-800/40 transition-colors mb-1"
-                    >
-                      <p className="text-xs font-medium text-zinc-300 truncate">{item.card.title}</p>
-                      <p className="text-[10px] text-zinc-500 truncate">{item.lastComment.author?.name}: {item.lastComment.content}</p>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-
-              {data?.notifications.cardsMovedAssignedToYou.length ? (
-                <div className="pt-2 border-t border-zinc-800/60">
-                  <p className="text-[10px] text-zinc-500 uppercase tracking-wider mb-2 flex items-center gap-1">
-                    <ArrowRightLeft size={10} /> Cards moved (yours)
-                  </p>
-                  {data.notifications.cardsMovedAssignedToYou.map((item) => (
-                    <button
-                      key={item.card._id}
-                      onClick={() => goToCard(item.card)}
-                      className="w-full text-left p-2 rounded-lg hover:bg-zinc-800/40 transition-colors mb-1"
-                    >
-                      <p className="text-xs font-medium text-zinc-300 truncate">{item.card.title}</p>
-                      <p className="text-[10px] text-zinc-500 truncate">{item.activity.user?.name} · {formatActivityTime(item.activity.createdAt)}</p>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </SectionCard>
-
-          <SectionCard title="Recent activity" icon={Activity} iconColor="text-emerald-400">
-            {data?.activityFeed.length ? (
-              <ItemScroll itemHeight="3.5rem" gap="0.75rem" gapClass="space-y-3" visibleCount={2}>
-                {data.activityFeed.map((act) => (
-                  <div key={act._id} className="flex gap-3 items-start min-h-14 shrink-0">
-                    <div className="w-7 h-7 rounded-full bg-zinc-800 flex items-center justify-center text-[10px] font-bold text-zinc-400 shrink-0 mt-0.5">
-                      {act.user?.name?.charAt(0) || "?"}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs text-zinc-300 leading-relaxed">
-                        <span className="font-medium text-zinc-200">{act.user?.name}</span>{" "}
-                        {act.action.replace(/Card titled:\(([^)]+)\)/, "$1")}
-                      </p>
-                      <p className="text-[10px] text-zinc-600 mt-0.5">
-                        {act.project?.name && `${act.project.name} · `}
-                        {formatActivityTime(act.createdAt)}
-                      </p>
-                    </div>
-                  </div>
+            {attentionCount ? (
+              <div className="dash-attention-list">
+                {data.notifications.unread.slice(0, 3).map((notification) => {
+                  const target = notificationRoute(notification.link);
+                  const content = (
+                    <>
+                      <span className="dash-attention-dot" />
+                      <span className="dash-attention-copy">
+                        <span>{notification.message}</span>
+                        <small>{relativeTime(notification.createdAt)}</small>
+                      </span>
+                      {target && <ArrowUpRight size={14} />}
+                    </>
+                  );
+                  return target ? (
+                    <button className="dash-attention-row" key={notification._id} onClick={() => navigate(target)}>{content}</button>
+                  ) : (
+                    <div className="dash-attention-row is-static" key={notification._id}>{content}</div>
+                  );
+                })}
+                {data.notifications.cardsWithUnreadMessages.slice(0, 2).map((item) => (
+                  <button
+                    className="dash-attention-row"
+                    key={`message-${item.card._id}`}
+                    onClick={() => item.card.project?._id && navigate(`/projects/${item.card.project._id}`)}
+                  >
+                    <MessageSquare size={14} className="dash-attention-icon" />
+                    <span className="dash-attention-copy">
+                      <span>New comment on <strong>{item.card.title}</strong></span>
+                      <small>{item.lastComment.author?.name || "A teammate"} · {relativeTime(item.lastComment.createdAt)}</small>
+                    </span>
+                    <ChevronRight size={14} />
+                  </button>
                 ))}
-              </ItemScroll>
+                {data.notifications.cardsMovedAssignedToYou.slice(0, 2).map((item) => (
+                  <button className="dash-attention-row" key={`moved-${item.card._id}`} onClick={() => goToCard(item.card)}>
+                    <Activity size={14} className="dash-attention-icon" />
+                    <span className="dash-attention-copy">
+                      <span><strong>{item.card.title}</strong> was moved</span>
+                      <small>{item.activity.user?.name || "A teammate"} · {relativeTime(item.activity.createdAt)}</small>
+                    </span>
+                    <ChevronRight size={14} />
+                  </button>
+                ))}
+              </div>
             ) : (
-              <EmptyState icon={Activity} message="No recent activity" />
+              <p className="dash-caught-up"><Check size={14} /> You’re all caught up.</p>
             )}
-          </SectionCard>
+          </Section>
 
-          {(data?.pendingJoinRequests.length || 0) > 0 ? (
-            <SectionCard title="Join requests" icon={UserPlus} iconColor="text-indigo-400">
-              <div className="space-y-3">
-                {data!.pendingJoinRequests.map((req) => (
-                  <div key={req._id} className="p-3 rounded-xl bg-indigo-500/5 border border-indigo-500/10">
-                    <p className="text-xs text-zinc-300 mb-2">{req.message}</p>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleJoinRequest(req._id, req.workspace, req.sender._id, "accepted")}
-                        className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700"
-                      >
-                        <CheckCircle2 size={12} /> Accept
-                      </button>
-                      <button
-                        onClick={() => handleJoinRequest(req._id, req.workspace, req.sender._id, "rejected")}
-                        className="flex-1 px-2 py-1.5 text-xs font-medium text-zinc-400 bg-zinc-800 border border-zinc-700 rounded-lg hover:text-red-400"
-                      >
-                        Reject
-                      </button>
+          <Section title="Recent activity" icon={Activity}>
+            {data.activityFeed.length ? (
+              <div className="dash-activity-list">
+                {data.activityFeed.slice(0, 6).map((activity) => (
+                  <div className="dash-activity-row" key={activity._id}>
+                    <span className="dash-activity-avatar">
+                      {activity.user?.name?.trim().charAt(0).toUpperCase() || "?"}
+                    </span>
+                    <div className="dash-activity-copy">
+                      <p><strong>{activity.user?.name || "A teammate"}</strong> {activityDescription(activity.action)}</p>
+                      <span>
+                        {activity.project?.name ? `${activity.project.name} · ` : ""}
+                        {relativeTime(activity.createdAt)}
+                      </span>
                     </div>
                   </div>
                 ))}
               </div>
-            </SectionCard>
-          ) : (
-            <div/>
+            ) : (
+              <p className="dash-muted-empty">No recent activity to show.</p>
+            )}
+          </Section>
+
+          {data.pendingJoinRequests.length > 0 && (
+            <Section title="Join requests" icon={Users}>
+              <div className="dash-join-list">
+                {data.pendingJoinRequests.map((request) => (
+                  <div className="dash-join-item" key={request._id}>
+                    <p>{request.message}</p>
+                    <div>
+                      <button onClick={() => handleJoinRequest(request._id, request.workspace, request.sender._id, "accepted")}><Check size={13} /> Accept</button>
+                      <button onClick={() => handleJoinRequest(request._id, request.workspace, request.sender._id, "rejected")}>Reject</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Section>
           )}
         </div>
       </div>
 
-      {/* Modals */}
-      <Modal isOpen={cardModalOpen} onClose={() => setCardModalOpen(false)} title="Create a Card">
-        <form onSubmit={handleCreateCard} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Title</label>
-            <input
-              value={newCardTitle}
-              onChange={(e) => setNewCardTitle(e.target.value)}
-              className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 text-white"
-              placeholder="What needs to be done?"
-              required
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Workspace</label>
-            <select
-              value={newCardWorkspace}
-              onChange={(e) => { setNewCardWorkspace(e.target.value); setNewCardProject(""); }}
-              className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 text-white"
-              required
-            >
+      <Modal isOpen={cardModalOpen} onClose={() => setCardModalOpen(false)} title="Create a card">
+        <form onSubmit={handleCreateCard} className="dash-form">
+          <label>Title
+            <input value={newCardTitle} onChange={(event) => setNewCardTitle(event.target.value)} placeholder="What needs to be done?" required autoFocus />
+          </label>
+          <label>Workspace
+            <select value={newCardWorkspace}             onChange={(event) => {
+              setNewCardWorkspace(event.target.value);
+              setNewCardProject("");
+              setColumns([]);
+              setNewCardColumn("");
+            }} required>
               <option value="" disabled>Select workspace</option>
-              {workspaces.map((ws) => (
-                <option key={ws._id} value={ws._id}>{ws.name}</option>
-              ))}
+              {workspaces.map((workspace) => <option key={workspace._id} value={workspace._id}>{workspace.name}</option>)}
             </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Project</label>
-            <select
-              value={newCardProject}
-              onChange={(e) => setNewCardProject(e.target.value)}
-              className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 text-white"
-              required
-              disabled={!newCardWorkspace}
-            >
+          </label>
+          <label>Project
+            <select value={newCardProject} onChange={(event) => {
+              setNewCardProject(event.target.value);
+              setColumns([]);
+              setNewCardColumn("");
+            }} required disabled={!newCardWorkspace}>
               <option value="" disabled>Select project</option>
-              {workspaces.find((ws) => ws._id === newCardWorkspace)?.projects?.map((p: any) => (
-                <option key={p._id} value={p._id}>{p.name}</option>
+              {workspaces.find((workspace) => workspace._id === newCardWorkspace)?.projects.map((project) => (
+                <option key={project._id} value={project._id}>{project.name}</option>
               ))}
             </select>
-          </div>
-          {columns.length > 0 && (
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">Column</label>
-              <select
-                value={newCardColumn}
-                onChange={(e) => setNewCardColumn(e.target.value)}
-                className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 text-white"
-                required
-              >
-                {columns.map((col) => (
-                  <option key={col._id} value={col._id}>{col.title}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div className="flex justify-end gap-3 mt-6">
-            <button type="button" onClick={() => setCardModalOpen(false)} className="px-4 py-2 text-sm text-gray-300 hover:text-white">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700">Create Card</button>
+          </label>
+          <label>Column
+            <select value={newCardColumn} onChange={(event) => setNewCardColumn(event.target.value)} required disabled={!columns.length}>
+              <option value="" disabled>Select column</option>
+              {columns.map((column) => <option key={column._id} value={column._id}>{column.title}</option>)}
+            </select>
+          </label>
+          <div className="dash-form-actions">
+            <button type="button" className="dash-button dash-button-secondary" onClick={() => setCardModalOpen(false)}>Cancel</button>
+            <button type="submit" className="dash-button dash-button-primary" disabled={creating || !columns.length}>
+              {creating ? <Loader2 size={15} className="dash-spin" /> : <Plus size={15} />} Create card
+            </button>
           </div>
         </form>
       </Modal>
 
-      <Modal isOpen={projectModalOpen} onClose={() => setProjectModalOpen(false)} title="Create a Project">
-        <form onSubmit={handleCreateProject} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Workspace</label>
-            <select
-              value={newProjectWorkspace}
-              onChange={(e) => setNewProjectWorkspace(e.target.value)}
-              className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 text-white"
-              required
-            >
+      <Modal isOpen={projectModalOpen} onClose={() => setProjectModalOpen(false)} title="Create a project">
+        <form onSubmit={handleCreateProject} className="dash-form">
+          <label>Workspace
+            <select value={newProjectWorkspace} onChange={(event) => setNewProjectWorkspace(event.target.value)} required>
               <option value="" disabled>Select workspace</option>
-              {workspaces.map((ws) => (
-                <option key={ws._id} value={ws._id}>{ws.name}</option>
-              ))}
+              {workspaces.map((workspace) => <option key={workspace._id} value={workspace._id}>{workspace.name}</option>)}
             </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Project Name</label>
-            <input
-              value={newProjectName}
-              onChange={(e) => setNewProjectName(e.target.value)}
-              className="w-full px-3 py-2 bg-[#2C2C2E] border border-[#3C3C3E] rounded-lg outline-none focus:border-indigo-500 text-white"
-              placeholder="e.g. Q4 Marketing"
-              required
-              autoFocus
-            />
-          </div>
-          <div className="flex justify-end gap-3 mt-6">
-            <button type="button" onClick={() => setProjectModalOpen(false)} className="px-4 py-2 text-sm text-gray-300 hover:text-white">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700">Create Project</button>
+          </label>
+          <label>Project name
+            <input value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="e.g. Q4 Marketing" required autoFocus />
+          </label>
+          <div className="dash-form-actions">
+            <button type="button" className="dash-button dash-button-secondary" onClick={() => setProjectModalOpen(false)}>Cancel</button>
+            <button type="submit" className="dash-button dash-button-primary" disabled={creating}>
+              {creating ? <Loader2 size={15} className="dash-spin" /> : <Plus size={15} />} Create project
+            </button>
           </div>
         </form>
       </Modal>
-
     </div>
   );
 };

@@ -1,5 +1,63 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+  --app-bg: #0d0d10;
+  --sidebar-bg: #111114;
+  --surface: #151518;
+  --surface-raised: #1a1a1e;
+  --surface-hover: #202024;
+  --surface-active: #26262b;
+  --border: #27272c;
+  --border-subtle: #202024;
+  --border-strong: #36363d;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #85858f;
+  --accent: #8b7cf8;
+  --accent-strong: #7c6cf6;
+  --accent-subtle: rgb(124 108 246 / 10%);
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --info: #60a5fa;
+  --radius-control: 6px;
+  --radius-button: 8px;
+  --radius-panel: 11px;
+  font-family: Inter, Geist, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  scrollbar-color: #34343b transparent;
+  scrollbar-width: thin;
+}
+
+html,
+body,
+#root {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--app-bg);
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @layer utilities {
   /* Custom Scrollbar */
   .custom-scrollbar::-webkit-scrollbar {
